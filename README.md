@@ -1,6 +1,6 @@
 # Vape Client (ISRAVAPE)
 
-Client-sided Roblox Luau script that adds a "Vape" Tool to your Backpack.
+Client-sided Roblox Luau script that adds an "ISRAVAPE" Tool to your Backpack.
 
 ## Features
 

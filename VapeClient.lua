@@ -18,7 +18,7 @@
 -- How to use in Roblox Studio:
 --   1. Put this code in a LocalScript under StarterPlayer > StarterPlayerScripts.
 --      (StarterCharacterScripts also works.)
---   2. Play the game, select "Vape" in the hotbar, then hold left mouse button.
+--   2. Play the game, select "ISRAVAPE" in the hotbar, then hold left mouse button.
 --
 -- This runs on your client only. The server does not see the Tool or the speed
 -- change. A game with its own speed controller or anti-cheat can override it.
@@ -282,7 +282,7 @@ end
 
 local function buildVape()
 	local tool = Instance.new("Tool")
-	tool.Name = "Vape"
+	tool.Name = "ISRAVAPE"
 	tool.ToolTip = "Hold left mouse button to vape and move faster."
 	tool.RequiresHandle = true
 	tool.CanBeDropped = false
@@ -967,7 +967,7 @@ local function destroyCreatedVapes()
 	for _, container in ipairs(containers) do
 		if container then
 			for _, child in ipairs(container:GetChildren()) do
-				if child:IsA("Tool") and child.Name == "Vape" and child:GetAttribute("VapeClientTool") == true then
+				if child:IsA("Tool") and child:GetAttribute("VapeClientTool") == true then
 					child:Destroy()
 				end
 			end
