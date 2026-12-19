@@ -15,6 +15,12 @@
 --   * start a short cooldown before you can pull again.
 -- A longer pull makes the boost stronger and longer, and the exhale longer.
 -- All boost effects then fade away slowly, and the smoke fades too.
+-- Each release does a vape trick based on the pull length:
+--   * short pull: smoke ring,
+--   * medium pull: ghost inhale,
+--   * long pull: French inhale.
+-- Do smoke ring, then ghost inhale, then French inhale within 20 seconds
+-- to complete the combo: more speed, a longer boost, and a vapor burst.
 -- If you hold the button too long (15 seconds), you take small damage, cough,
 -- and the vape releases automatically.
 --
@@ -62,6 +68,22 @@ local EXHALE_FULL_PULL_TIME = 6 -- A pull this long (in seconds) gives the most 
 local SMOKE_FADE_TIME = 1.9 -- Seconds the last smoke lasts after the exhale ends.
 local HOLD_DAMAGE_LIMIT = 15 -- Seconds of continuous holding before damage.
 local HOLD_DAMAGE = 5 -- Health lost per damage tick.
+
+-- Vape trick combo. A short pull does a smoke ring, a medium pull does a
+-- ghost inhale, and a long pull does a French inhale.
+local TRICK_RING_MAX_HOLD = 0.55 -- Pulls shorter than this make a smoke ring.
+local TRICK_GHOST_MAX_HOLD = 2 -- Pulls shorter than this make a ghost inhale. Longer pulls make a French inhale.
+local COMBO_WINDOW = 20 -- Seconds to start the next trick in the combo.
+local COMBO_BOOST_MULTIPLIER = 1.2 -- Extra WalkSpeed factor when the combo is complete.
+local COMBO_DURATION_BONUS = 3 -- Extra boost seconds when the combo is complete.
+local COMBO_MESSAGE_TIME = 2 -- Seconds the trick message stays on the screen.
+local RING_POINTS = 12 -- Smoke puffs around the smoke ring.
+local RING_RADIUS = 0.34 -- Size of the smoke ring in studs.
+local RING_TIME = 0.85 -- Seconds the smoke ring keeps blowing.
+local GHOST_FORWARD_TIME = 0.4 -- Seconds the ghost inhale puff goes forward.
+local GHOST_BACK_TIME = 0.55 -- Seconds the ghost inhale cloud comes back in.
+local GHOST_DISTANCE = 2.6 -- Studs in front of the mouth where the cloud starts.
+local FRENCH_TIME = 1.25 -- Seconds the French inhale stream blows.
 
 local VAPE_SCALE = 1 -- Size of the vape model. 1 is the original size.
 local VAPE_TILT = CFrame.Angles(math.rad(22), 0, 0)
@@ -549,6 +571,14 @@ local boost = {
 	slowFallBaseY = nil,
 }
 
+local combo = {
+	step = 0,
+	expiresAt = 0,
+	messageToken = 0,
+	gui = nil,
+	label = nil,
+}
+
 local function addBoostHolder(character, basePart, offset)
 	local holder = Instance.new("Part")
 	holder.Name = "VapeBoostHolder"
@@ -785,6 +815,125 @@ local function startEquipMusic(tool)
 	equipMusic = sound
 end
 
+local TRICK_NAMES = {
+	ring = "SMOKE RING",
+	ghost = "GHOST INHALE",
+	french = "FRENCH INHALE",
+}
+
+local TRICK_COLORS = {
+	ring = Color3.fromRGB(190, 240, 255),
+	ghost = Color3.fromRGB(205, 255, 230),
+	french = Color3.fromRGB(225, 210, 255),
+}
+
+local COMBO_ORDER = { "ring", "ghost", "french" }
+local COMBO_COLOR = Color3.fromRGB(255, 225, 120)
+
+local function getTrick(holdTime)
+	if holdTime < TRICK_RING_MAX_HOLD then
+		return "ring"
+	elseif holdTime < TRICK_GHOST_MAX_HOLD then
+		return "ghost"
+	end
+	return "french"
+end
+
+local function getComboLabel()
+	if combo.gui and combo.gui.Parent and combo.label and combo.label.Parent then
+		return combo.label
+	end
+
+	local playerGui = player:FindFirstChildOfClass("PlayerGui")
+	if not playerGui then
+		return nil
+	end
+
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "VapeComboGui"
+	gui.ResetOnSpawn = false
+	gui.IgnoreGuiInset = true
+	gui.DisplayOrder = 10
+	gui.Parent = playerGui
+
+	local label = Instance.new("TextLabel")
+	label.Name = "ComboLabel"
+	label.BackgroundTransparency = 1
+	label.AnchorPoint = Vector2.new(0.5, 0.5)
+	label.Position = UDim2.fromScale(0.5, 0.8)
+	label.Size = UDim2.fromOffset(700, 48)
+	label.Font = Enum.Font.GothamBold
+	label.Text = ""
+	label.TextSize = 28
+	label.TextColor3 = COMBO_COLOR
+	label.TextStrokeColor3 = Color3.fromRGB(4, 12, 40)
+	label.TextStrokeTransparency = 0.25
+	label.Visible = false
+	label.Parent = gui
+
+	combo.gui = gui
+	combo.label = label
+	return label
+end
+
+local function showComboText(text, color, duration)
+	local label = getComboLabel()
+	if not label then
+		return
+	end
+
+	combo.messageToken += 1
+	local token = combo.messageToken
+	label.Text = text
+	label.TextColor3 = color or COMBO_COLOR
+	label.Visible = true
+
+	task.delay(duration or COMBO_MESSAGE_TIME, function()
+		if token == combo.messageToken and combo.label then
+			combo.label.Visible = false
+		end
+	end)
+end
+
+local function resetCombo()
+	combo.step = 0
+	combo.expiresAt = 0
+	combo.messageToken += 1
+	if combo.label then
+		combo.label.Visible = false
+	end
+end
+
+-- Returns true when the combo is complete, and the new combo step.
+local function registerTrick(trick)
+	local now = os.clock()
+	if combo.step > 0 and now > combo.expiresAt then
+		combo.step = 0
+	end
+
+	if COMBO_ORDER[combo.step + 1] == trick then
+		combo.step += 1
+		if combo.step >= #COMBO_ORDER then
+			combo.step = 0
+			combo.expiresAt = 0
+			return true, #COMBO_ORDER
+		end
+		combo.expiresAt = now + COMBO_WINDOW
+		return false, combo.step
+	end
+
+	-- A smoke ring always starts a new combo. A wrong trick breaks it.
+	if trick == COMBO_ORDER[1] then
+		combo.step = 1
+		combo.expiresAt = now + COMBO_WINDOW
+		return false, 1
+	end
+
+	combo.step = 0
+	combo.expiresAt = 0
+	return false, 0
+end
+
 local exhaleGeneration = 0
 
 local function stopExhale()
@@ -795,7 +944,108 @@ local function stopExhale()
 	end
 end
 
-local function startExhale(head, holdTime)
+local function makeExhaleVapor(parent, sizeScale, color)
+	local vapor = Instance.new("ParticleEmitter")
+	vapor.Name = "ExhaleVapor"
+	vapor.Texture = "rbxasset://textures/particles/smoke_main.dds"
+	vapor.Color = ColorSequence.new(color or Color3.fromRGB(215, 245, 255))
+	vapor.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.4),
+		NumberSequenceKeypoint.new(0.4, 0.65),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	vapor.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.25 * sizeScale),
+		NumberSequenceKeypoint.new(0.4, 0.65 * sizeScale),
+		NumberSequenceKeypoint.new(1, 1.35 * sizeScale),
+	})
+	vapor.Lifetime = NumberRange.new(0.7, 1.4)
+	vapor.Speed = NumberRange.new(2.0, 3.2)
+	vapor.SpreadAngle = Vector2.new(16, 16)
+	vapor.Acceleration = Vector3.new(0, 1.4, 0)
+	vapor.EmissionDirection = Enum.NormalId.Front
+	vapor.Rotation = NumberRange.new(0, 360)
+	vapor.RotSpeed = NumberRange.new(-40, 40)
+	vapor.LightEmission = 0.12
+	vapor.LightInfluence = 0.85
+	vapor.ZOffset = 0.15
+	vapor.Enabled = true
+	vapor.Parent = parent
+	return vapor
+end
+
+local function playComboBurst(character)
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if not root then
+		return
+	end
+
+	local holder = Instance.new("Part")
+	holder.Name = "VapeComboBurst"
+	holder.Size = Vector3.new(0.05, 0.05, 0.05)
+	holder.Transparency = 1
+	holder.Anchored = false
+	holder.CanCollide = false
+	holder.CanTouch = false
+	holder.CanQuery = false
+	holder.Massless = true
+	holder.CFrame = root.CFrame
+	holder.Parent = workspace
+
+	local weld = Instance.new("WeldConstraint")
+	weld.Part0 = root
+	weld.Part1 = holder
+	weld.Parent = holder
+
+	for i = 1, 14 do
+		local angle = (i - 1) / 14 * math.pi * 2
+		local outX = math.cos(angle)
+		local outZ = math.sin(angle)
+		local startPos = Vector3.new(outX * 1.1, 0.2, outZ * 1.1)
+		local endPos = Vector3.new(outX * 2.4, 0.5, outZ * 2.4)
+
+		local attachment = Instance.new("Attachment")
+		attachment.Name = "ComboBurstAttachment"
+		attachment.CFrame = CFrame.lookAt(startPos, endPos)
+		attachment.Parent = holder
+
+		local vapor = Instance.new("ParticleEmitter")
+		vapor.Name = "ComboBurstVapor"
+		vapor.Texture = "rbxasset://textures/particles/smoke_main.dds"
+		vapor.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(150, 245, 255)),
+			ColorSequenceKeypoint.new(0.6, Color3.fromRGB(255, 225, 120)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(150, 245, 255)),
+		})
+		vapor.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.2),
+			NumberSequenceKeypoint.new(0.6, 0.55),
+			NumberSequenceKeypoint.new(1, 1),
+		})
+		vapor.Size = NumberSequence.new(0.35, 0.9)
+		vapor.Lifetime = NumberRange.new(0.5, 0.9)
+		vapor.Speed = NumberRange.new(5, 7)
+		vapor.SpreadAngle = Vector2.new(8, 8)
+		vapor.Acceleration = Vector3.new(0, 0.6, 0)
+		vapor.EmissionDirection = Enum.NormalId.Front
+		vapor.Rotation = NumberRange.new(0, 360)
+		vapor.RotSpeed = NumberRange.new(-40, 40)
+		vapor.LightEmission = 0.2
+		vapor.LightInfluence = 0.85
+		vapor.Rate = 0
+		vapor.Enabled = true
+		vapor.Parent = attachment
+		vapor:Emit(3)
+	end
+
+	task.delay(1.5, function()
+		if holder.Parent then
+			holder:Destroy()
+		end
+	end)
+end
+
+local function startExhale(head, holdTime, trick)
 	stopExhale()
 	local myGeneration = exhaleGeneration
 	local duration = EXHALE_TIME + math.min(holdTime * EXHALE_BONUS_PER_SECOND, EXHALE_MAX_BONUS)
@@ -822,51 +1072,135 @@ local function startExhale(head, holdTime)
 	headWeld.Part1 = holder
 	headWeld.Parent = holder
 
-	local attachment = Instance.new("Attachment")
-	attachment.Name = "ExhaleAttachment"
-	attachment.Position = mouthOffset(head)
-	attachment.Parent = holder
+	local mouth = mouthOffset(head)
+	local emitters = {}
+	local activeTime = duration
 
-	local vapor = Instance.new("ParticleEmitter")
-	vapor.Name = "ExhaleVapor"
-	vapor.Texture = "rbxasset://textures/particles/smoke_main.dds"
-	vapor.Color = ColorSequence.new(Color3.fromRGB(215, 245, 255))
-	vapor.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.4),
-		NumberSequenceKeypoint.new(0.4, 0.65),
-		NumberSequenceKeypoint.new(1, 1),
-	})
-	vapor.Size = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.25 * sizeScale),
-		NumberSequenceKeypoint.new(0.4, 0.65 * sizeScale),
-		NumberSequenceKeypoint.new(1, 1.35 * sizeScale),
-	})
-	vapor.Lifetime = NumberRange.new(0.7, 1.4)
-	vapor.Rate = 10 + 24 * pull
-	vapor.Speed = NumberRange.new(2.0, 3.2)
-	vapor.SpreadAngle = Vector2.new(16, 16)
-	vapor.Acceleration = Vector3.new(0, 1.4, 0)
-	vapor.EmissionDirection = Enum.NormalId.Front
-	vapor.Rotation = NumberRange.new(0, 360)
-	vapor.RotSpeed = NumberRange.new(-40, 40)
-	vapor.LightEmission = 0.12
-	vapor.LightInfluence = 0.85
-	vapor.ZOffset = 0.15
-	vapor.Enabled = true
-	vapor.Parent = attachment
-	vapor:Emit(math.floor(2 + 9 * pull))
+	if trick == "ring" then
+		-- Smoke ring: small puffs around a circle, all blowing forward.
+		activeTime = RING_TIME
+		for i = 1, RING_POINTS do
+			local angle = (i - 1) / RING_POINTS * math.pi * 2
+			local outX = math.cos(angle)
+			local outY = math.sin(angle)
+			local point = mouth + Vector3.new(outX * RING_RADIUS, outY * RING_RADIUS, 0)
+			local dir = Vector3.new(outX * 0.23, outY * 0.23, -1).Unit
+
+			local pointAttachment = Instance.new("Attachment")
+			pointAttachment.Name = "SmokeRingAttachment"
+			pointAttachment.CFrame = CFrame.lookAt(point, point + dir)
+			pointAttachment.Parent = holder
+
+			local vapor = makeExhaleVapor(pointAttachment, 0.8, TRICK_COLORS.ring)
+			vapor.Rate = 15
+			vapor.Lifetime = NumberRange.new(0.55, 0.8)
+			vapor.Speed = NumberRange.new(8.5, 10.5)
+			vapor.SpreadAngle = Vector2.new(3, 3)
+			vapor.Acceleration = Vector3.new(0, 0.2, 0)
+			vapor.Size = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 0.24 * sizeScale),
+				NumberSequenceKeypoint.new(0.5, 0.36 * sizeScale),
+				NumberSequenceKeypoint.new(1, 0.55 * sizeScale),
+			})
+			vapor.Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 0.2),
+				NumberSequenceKeypoint.new(0.55, 0.5),
+				NumberSequenceKeypoint.new(1, 1),
+			})
+			table.insert(emitters, vapor)
+		end
+	elseif trick == "ghost" then
+		-- Ghost inhale: a puff goes forward, then a cloud in front falls back in.
+		activeTime = GHOST_FORWARD_TIME + GHOST_BACK_TIME
+
+		local outAttachment = Instance.new("Attachment")
+		outAttachment.Name = "GhostOutAttachment"
+		outAttachment.Position = mouth
+		outAttachment.Parent = holder
+		local outVapor = makeExhaleVapor(outAttachment, sizeScale, TRICK_COLORS.ghost)
+		outVapor.Rate = 42
+		outVapor.Lifetime = NumberRange.new(0.3, 0.45)
+		outVapor.Speed = NumberRange.new(5.5, 7)
+		outVapor.SpreadAngle = Vector2.new(8, 8)
+		outVapor.Acceleration = Vector3.new(0, 0, 0)
+		outVapor:Emit(9)
+		table.insert(emitters, outVapor)
+
+		local backPos = mouth + Vector3.new(0, 0.1, -GHOST_DISTANCE)
+		local backAttachment = Instance.new("Attachment")
+		backAttachment.Name = "GhostInAttachment"
+		backAttachment.CFrame = CFrame.lookAt(backPos, backPos + Vector3.new(0, 0, 1))
+		backAttachment.Parent = holder
+		local inVapor = makeExhaleVapor(backAttachment, sizeScale, TRICK_COLORS.ghost)
+		inVapor.Rate = 55
+		inVapor.Lifetime = NumberRange.new(0.28, 0.38)
+		inVapor.Speed = NumberRange.new(11, 13)
+		inVapor.SpreadAngle = Vector2.new(4, 4)
+		inVapor.Acceleration = Vector3.new(0, 0, 0)
+		inVapor.Size = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.5 * sizeScale),
+			NumberSequenceKeypoint.new(1, 0.15 * sizeScale),
+		})
+		inVapor.Enabled = false
+		table.insert(emitters, inVapor)
+
+		task.delay(GHOST_FORWARD_TIME, function()
+			if myGeneration ~= exhaleGeneration then
+				return
+			end
+			if outVapor.Parent then
+				outVapor.Enabled = false
+			end
+			if inVapor.Parent then
+				inVapor.Enabled = true
+				inVapor:Emit(14)
+			end
+			if head.Parent then
+				playSound(head, SOUNDS.inhale, 0.35, 0.85)
+			end
+		end)
+	elseif trick == "french" then
+		-- French inhale: a thin stream that goes out and curves up.
+		activeTime = FRENCH_TIME
+		local mouthAttachment = Instance.new("Attachment")
+		mouthAttachment.Name = "FrenchAttachment"
+		mouthAttachment.Position = mouth
+		mouthAttachment.Parent = holder
+		local vapor = makeExhaleVapor(mouthAttachment, sizeScale * 0.85, TRICK_COLORS.french)
+		vapor.Rate = 30
+		vapor.Lifetime = NumberRange.new(0.8, 1.2)
+		vapor.Speed = NumberRange.new(3.0, 4.2)
+		vapor.SpreadAngle = Vector2.new(7, 7)
+		vapor.Acceleration = Vector3.new(0, 7.5, 0)
+		vapor:Emit(4)
+		table.insert(emitters, vapor)
+	else
+		-- Normal exhale: one cloud from the mouth.
+		local attachment = Instance.new("Attachment")
+		attachment.Name = "ExhaleAttachment"
+		attachment.Position = mouth
+		attachment.Parent = holder
+		local vapor = makeExhaleVapor(attachment, sizeScale)
+		vapor.Rate = 10 + 24 * pull
+		vapor:Emit(math.floor(2 + 9 * pull))
+		table.insert(emitters, vapor)
+	end
 
 	state.exhaleHolder = holder
 
 	-- Stop making new smoke. Smoke that is already out fades away on its own.
-	task.delay(duration, function()
-		if myGeneration == exhaleGeneration and vapor.Parent then
-			vapor.Enabled = false
+	task.delay(activeTime, function()
+		if myGeneration == exhaleGeneration then
+			for _, emitter in ipairs(emitters) do
+				if emitter.Parent then
+					emitter.Enabled = false
+				end
+			end
 		end
 	end)
 
 	-- Remove the emitter only after the last smoke has faded.
-	task.delay(duration + SMOKE_FADE_TIME, function()
+	task.delay(activeTime + SMOKE_FADE_TIME, function()
 		if myGeneration == exhaleGeneration then
 			stopExhale()
 		end
@@ -1083,7 +1417,7 @@ local function scheduleBoostEnd(duration)
 	end)
 end
 
-local function ensureBoost(humanoid, character, holdTime)
+local function ensureBoost(humanoid, character, holdTime, comboBonus)
 	if boost.active and boost.humanoid ~= humanoid then
 		finishBoost()
 	end
@@ -1136,6 +1470,9 @@ local function ensureBoost(humanoid, character, holdTime)
 	-- Scale the speed with the pull time: a short tap is small, a full pull is max.
 	local pull = math.clamp(holdTime / BOOST_FULL_PULL_TIME, 0, 1)
 	local multiplier = BOOST_MIN_MULTIPLIER + (BOOST_MAX_MULTIPLIER - BOOST_MIN_MULTIPLIER) * pull
+	if comboBonus then
+		multiplier *= COMBO_BOOST_MULTIPLIER
+	end
 	boost.boostedWalkSpeed = boost.originalWalkSpeed * multiplier
 
 	-- Cancel any pending fade or linger timer and use the full boost again.
@@ -1382,16 +1719,32 @@ stopVape = function(skipEffects)
 	local character = state.character
 	local alive = humanoid and humanoid.Parent and humanoid.Health > 0
 
+	local comboBonus = false
 	if not skipEffects and alive and head and head.Parent then
-		-- Exhale vapor and sound only after you let go.
-		startExhale(head, holdTime)
+		-- Exhale a vape trick and sound only after you let go.
+		local trick = getTrick(holdTime)
+		local completed, step = registerTrick(trick)
+		comboBonus = completed
+
+		startExhale(head, holdTime, trick)
 		playSound(head, SOUNDS.exhale, 0.55, 0.9)
+
+		if comboBonus then
+			showComboText("COMBO COMPLETE!  SPEED BOOST", COMBO_COLOR, COMBO_MESSAGE_TIME + 0.6)
+			playSound(head, SOUNDS.inhale, 0.6, 1.5)
+			playComboBurst(character)
+		elseif step > 0 then
+			showComboText(string.format("COMBO %d/3: %s", step, TRICK_NAMES[trick]), TRICK_COLORS[trick], COMBO_MESSAGE_TIME)
+		else
+			showComboText(TRICK_NAMES[trick], TRICK_COLORS[trick], 1.5)
+		end
 	end
 
 	if not skipEffects and alive and humanoid and character then
 		-- The speed boost starts only after you let go.
-		if ensureBoost(humanoid, character, holdTime) then
-			scheduleBoostEnd(getBoostDuration(holdTime))
+		if ensureBoost(humanoid, character, holdTime, comboBonus) then
+			local extraTime = comboBonus and COMBO_DURATION_BONUS or 0
+			scheduleBoostEnd(getBoostDuration(holdTime) + extraTime)
 		end
 	end
 
@@ -1487,6 +1840,7 @@ local function setupCharacter(character)
 	setupGeneration += 1
 	local myGeneration = setupGeneration
 
+	resetCombo()
 	stopExhale()
 	stopEquipMusic()
 	stopVape(true)
@@ -1543,12 +1897,19 @@ local characterRemovingConnection = nil
 
 local function cleanupAll()
 	setupGeneration += 1
+	resetCombo()
 	stopExhale()
 	stopEquipMusic()
 	stopVape(true)
 	cancelReturnAnimation()
 	finishBoost()
 	clearToolConnections()
+
+	if combo.gui then
+		combo.gui:Destroy()
+		combo.gui = nil
+		combo.label = nil
+	end
 
 	if currentTool then
 		currentTool:Destroy()
@@ -1590,6 +1951,7 @@ characterAddedConnection = player.CharacterAdded:Connect(function(character)
 end)
 
 characterRemovingConnection = player.CharacterRemoving:Connect(function()
+	resetCombo()
 	stopExhale()
 	stopEquipMusic()
 	stopVape(true)
