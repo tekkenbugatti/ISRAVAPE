@@ -50,6 +50,9 @@ local TINT_SATURATION = 0.12
 local SLOW_FALL_FACTOR = 0.65 -- Part of gravity removed while boosted. 0.65 falls at 35% speed.
 local HIGHLIGHT_PULSE_SPEED = 6
 local AURA_RATE = 16 -- Aura particles per second while the boost is strong.
+local AURA_MAX_LIFETIME = 0.85 -- Longest life of one aura particle in seconds.
+local AURA_ALPHA_START = 0.55 -- Aura particle transparency when it is born.
+local AURA_ALPHA_MID = 0.7 -- Aura particle transparency at half of its life.
 local PULL_ANIM_TIME = 0.18 -- Seconds for the vape to move from the hand to the mouth.
 local PULL_RETURN_TIME = 0.15 -- Seconds for the vape to move back to the hand.
 local EXHALE_TIME = 1.8 -- Seconds the exhale vapor starts coming out.
@@ -572,6 +575,24 @@ local function addBoostHolder(character, basePart, offset)
 	return attachment
 end
 
+local TRAIL_TRANSPARENCY = NumberSequence.new({
+	NumberSequenceKeypoint.new(0, 0.2),
+	NumberSequenceKeypoint.new(1, 1),
+})
+
+-- Aura particle transparency. fade 0 is the strong aura, fade 1 is invisible.
+local function makeAuraTransparency(fade)
+	local function mix(base)
+		return base + (1 - base) * fade
+	end
+
+	return NumberSequence.new({
+		NumberSequenceKeypoint.new(0, mix(AURA_ALPHA_START)),
+		NumberSequenceKeypoint.new(0.5, mix(AURA_ALPHA_MID)),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+end
+
 local function createBoostExtras(character)
 	-- Light cyan screen tint.
 	local tint = Instance.new("ColorCorrectionEffect")
@@ -601,10 +622,7 @@ local function createBoostExtras(character)
 		ColorSequenceKeypoint.new(0.5, Color3.fromRGB(120, 240, 255)),
 		ColorSequenceKeypoint.new(1, Color3.fromRGB(210, 250, 255)),
 	})
-	trail.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.2),
-		NumberSequenceKeypoint.new(1, 1),
-	})
+	trail.Transparency = TRAIL_TRANSPARENCY
 	trail.Lifetime = 0.35
 	trail.MinLength = 0
 	trail.FaceCamera = true
@@ -619,17 +637,13 @@ local function createBoostExtras(character)
 	aura.Name = "VapeBodyAura"
 	aura.Texture = "rbxasset://textures/particles/smoke_main.dds"
 	aura.Color = ColorSequence.new(Color3.fromRGB(80, 225, 255), Color3.fromRGB(200, 250, 255))
-	aura.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.55),
-		NumberSequenceKeypoint.new(0.5, 0.7),
-		NumberSequenceKeypoint.new(1, 1),
-	})
+	aura.Transparency = makeAuraTransparency(0)
 	aura.Size = NumberSequence.new({
 		NumberSequenceKeypoint.new(0, 0.25),
 		NumberSequenceKeypoint.new(0.5, 0.6),
 		NumberSequenceKeypoint.new(1, 0.9),
 	})
-	aura.Lifetime = NumberRange.new(0.45, 0.85)
+	aura.Lifetime = NumberRange.new(0.45, AURA_MAX_LIFETIME)
 	aura.Rate = AURA_RATE
 	aura.Speed = NumberRange.new(0.3, 1.1)
 	aura.SpreadAngle = Vector2.new(180, 180)
@@ -1008,12 +1022,10 @@ local function beginBoostFade()
 			})
 		end
 
-		-- Body aura slows down and stops.
+		-- Body aura makes fewer particles and each particle fades out.
 		if boost.aura then
 			boost.aura.Rate = AURA_RATE * (1 - alpha)
-			if alpha >= 1 then
-				boost.aura.Enabled = false
-			end
+			boost.aura.Transparency = makeAuraTransparency(alpha)
 		end
 
 		-- Slow fall fades back to normal gravity.
@@ -1022,6 +1034,26 @@ local function beginBoostFade()
 		end
 
 		if alpha >= 1 then
+			-- Keep the last aura particles alive for a moment so they fade fully.
+			local aura = boost.aura
+			if aura then
+				aura.Enabled = false
+				local holder = aura.Parent and aura.Parent.Parent
+				boost.aura = nil
+				for i = #boost.extraInstances, 1, -1 do
+					local instance = boost.extraInstances[i]
+					if instance == aura or instance == holder then
+						table.remove(boost.extraInstances, i)
+					end
+				end
+				if holder and holder.Parent then
+					task.delay(AURA_MAX_LIFETIME, function()
+						if holder.Parent then
+							holder:Destroy()
+						end
+					end)
+				end
+			end
 			finishBoost(true)
 		end
 	end)
@@ -1113,6 +1145,26 @@ local function ensureBoost(humanoid, character, holdTime)
 	if boost.highlight then
 		boost.highlight.FillTransparency = HIGHLIGHT_FILL_TRANSPARENCY
 		boost.highlight.OutlineTransparency = HIGHLIGHT_OUTLINE_TRANSPARENCY
+	end
+	if boost.trail then
+		boost.trail.Transparency = TRAIL_TRANSPARENCY
+	end
+	if boost.aura then
+		boost.aura.Enabled = true
+		boost.aura.Rate = AURA_RATE
+		boost.aura.Transparency = makeAuraTransparency(0)
+	end
+	if boost.slowFallForce and boost.slowFallBaseY then
+		boost.slowFallForce.Force = Vector3.new(0, boost.slowFallBaseY, 0)
+	end
+
+	if boost.originalJumpPower and boost.boostedJumpPower then
+		boost.expectedJumpPower = boost.boostedJumpPower
+		humanoid.JumpPower = boost.boostedJumpPower
+	end
+	if boost.originalJumpHeight and boost.boostedJumpHeight then
+		boost.expectedJumpHeight = boost.boostedJumpHeight
+		humanoid.JumpHeight = boost.boostedJumpHeight
 	end
 
 	boost.expectedWalkSpeed = boost.boostedWalkSpeed
