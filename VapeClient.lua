@@ -593,14 +593,22 @@ local function makeAuraTransparency(fade)
 	})
 end
 
+local TINT_COLOR = Color3.fromRGB(120, 225, 255)
+local NO_TINT_COLOR = Color3.new(1, 1, 1)
+
+-- Screen tint color. strength 0 is no tint (white), strength 1 is the full cyan tint.
+local function makeTintColor(strength)
+	return NO_TINT_COLOR:Lerp(TINT_COLOR, math.clamp(strength, 0, 1))
+end
+
 local function createBoostExtras(character)
-	-- Light cyan screen tint.
+	-- Light cyan screen tint. It starts with no color and fades in.
 	local tint = Instance.new("ColorCorrectionEffect")
 	tint.Name = "VapeBoostTint"
 	tint.Brightness = 0
 	tint.Contrast = 0
 	tint.Saturation = 0
-	tint.TintColor = Color3.fromRGB(120, 225, 255)
+	tint.TintColor = makeTintColor(0)
 	tint.Parent = Lighting
 	boost.tint = tint
 	table.insert(boost.extraInstances, tint)
@@ -1000,6 +1008,7 @@ local function beginBoostFade()
 		if tint then
 			tint.Brightness = TINT_BRIGHTNESS * (1 - alpha)
 			tint.Saturation = TINT_SATURATION * (1 - alpha)
+			tint.TintColor = makeTintColor(1 - alpha)
 		end
 
 		-- Jump boost fades back to the normal jump.
@@ -1141,6 +1150,7 @@ local function ensureBoost(humanoid, character, holdTime)
 	boost.generation += 1
 	boost.fading = false
 	boost.fadeStartTime = nil
+	boost.startTime = os.clock()
 
 	if boost.highlight then
 		boost.highlight.FillTransparency = HIGHLIGHT_FILL_TRANSPARENCY
@@ -1207,6 +1217,7 @@ local function ensureBoost(humanoid, character, holdTime)
 			local t = math.clamp((now - boost.startTime) / TINT_FADE_IN_TIME, 0, 1)
 			tint.Brightness = TINT_BRIGHTNESS * t
 			tint.Saturation = TINT_SATURATION * t
+			tint.TintColor = makeTintColor(t)
 		end
 
 		-- Allow one extra jump again after you land.
