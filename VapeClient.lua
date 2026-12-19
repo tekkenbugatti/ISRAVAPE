@@ -51,6 +51,7 @@ local SOUNDS = {
 	inhale = "rbxassetid://9125805579", -- Rising Whoosh Hissing Build Up (SFX)
 	exhale = "rbxassetid://9126229255", -- Whoosh By Fast Airy Swooshing (SFX)
 	cough = "rbxassetid://9114558177", -- Gasp Wheeze 5 (male coughing) (SFX)
+	havaNagila = "rbxassetid://1845924914", -- Hava Nagila (APM Music)
 }
 
 local function makePart(tool, handle, name, size, offset, color, material, options)
@@ -532,6 +533,31 @@ local function playSound(parent, soundId, volume, playbackSpeed)
 	return sound
 end
 
+-- Music that plays in a loop while the tool is equipped.
+local equipMusic = nil
+
+local function stopEquipMusic()
+	if equipMusic then
+		equipMusic:Stop()
+		equipMusic:Destroy()
+		equipMusic = nil
+	end
+end
+
+local function startEquipMusic(tool)
+	stopEquipMusic()
+
+	local sound = Instance.new("Sound")
+	sound.Name = "VapeMusic"
+	sound.SoundId = SOUNDS.havaNagila
+	sound.Volume = 0.5
+	sound.Looped = true
+	sound.Parent = tool
+	sound:Play()
+
+	equipMusic = sound
+end
+
 local exhaleGeneration = 0
 
 local function stopExhale()
@@ -954,6 +980,7 @@ local function setupCharacter(character)
 	local myGeneration = setupGeneration
 
 	stopExhale()
+	stopEquipMusic()
 	stopVape(true)
 	finishBoost()
 	clearToolConnections()
@@ -989,7 +1016,14 @@ local function setupCharacter(character)
 	)
 	table.insert(
 		toolConnections,
+		tool.Equipped:Connect(function()
+			startEquipMusic(tool)
+		end)
+	)
+	table.insert(
+		toolConnections,
 		tool.Unequipped:Connect(function()
+			stopEquipMusic()
 			stopVape(false)
 		end)
 	)
@@ -1001,6 +1035,7 @@ local characterRemovingConnection = nil
 local function cleanupAll()
 	setupGeneration += 1
 	stopExhale()
+	stopEquipMusic()
 	stopVape(true)
 	finishBoost()
 	clearToolConnections()
@@ -1041,6 +1076,7 @@ end)
 
 characterRemovingConnection = player.CharacterRemoving:Connect(function()
 	stopExhale()
+	stopEquipMusic()
 	stopVape(true)
 	finishBoost()
 end)

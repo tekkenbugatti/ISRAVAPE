@@ -10,6 +10,7 @@ Client-sided Roblox Luau script that adds a "Vape" Tool to your Backpack.
 - Hold for about 15 seconds: damage and cough.
 - The clock and date on the screen show your local system time.
 - The model matches the ISRAVAPE picture: blue body, silver flag bands, screen, glass pod, black mouthpiece.
+- Hava Nagila plays in a loop while the vape is equipped. It stops when you unequip it. Only you hear it.
 
 ## Usage
 
