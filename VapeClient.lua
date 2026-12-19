@@ -4,14 +4,17 @@
 -- A client-only Tool that gives you a vape in your Backpack.
 --
 -- Hold left mouse button while the Tool is equipped to:
---   * move the vape to your character's mouth,
+--   * move the vape smoothly to your character's mouth,
 --   * play a device click and inhale sound.
 -- Release the button to:
 --   * return the vape to your hand,
 --   * exhale vapor from your character's mouth and play an exhale sound,
---   * get a cyan highlight and a WalkSpeed boost for a few seconds.
--- A longer pull makes the boost and the exhale last longer.
--- The speed boost and the highlight then fade away slowly, and the smoke fades too.
+--   * get a boost for a few seconds: faster run, higher jumps, one double jump,
+--     slow falling, a pulsing cyan highlight, a speed trail, a body aura,
+--     a small field of view kick and a light cyan screen tint.
+--   * start a short cooldown before you can pull again.
+-- A longer pull makes the boost stronger and longer, and the exhale longer.
+-- All boost effects then fade away slowly, and the smoke fades too.
 -- If you hold the button too long (15 seconds), you take small damage, cough,
 -- and the vape releases automatically.
 --
@@ -25,14 +28,30 @@
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
+local Lighting = game:GetService("Lighting")
+local UserInputService = game:GetService("UserInputService")
 
 local player = Players.LocalPlayer
 
-local BOOST_MULTIPLIER = 1.75
+local BOOST_MIN_MULTIPLIER = 1.5 -- WalkSpeed factor after a short pull.
+local BOOST_MAX_MULTIPLIER = 2.25 -- WalkSpeed factor after a full pull.
+local BOOST_FULL_PULL_TIME = 6 -- A pull this long gives the max WalkSpeed factor.
 local BOOST_LINGER_TIME = 6 -- Seconds the full speed boost lasts after a short pull.
 local BOOST_LINGER_PER_SECOND = 0.75 -- Extra boost seconds for each second you hold.
 local BOOST_LINGER_MAX_BONUS = 12 -- Max extra boost seconds from a long pull.
-local BOOST_FADE_TIME = 2.5 -- Seconds for the speed and highlight to fade away.
+local BOOST_FADE_TIME = 2.5 -- Seconds for the speed, highlight, FOV and tint to fade away.
+local BOOST_COOLDOWN = 4 -- Seconds after a boost ends before the next boost can start.
+local JUMP_BOOST_MULTIPLIER = 1.4 -- Jump power or height factor while the boost runs.
+local FOV_KICK = 12 -- Extra field of view at the start of the boost.
+local FOV_RECOVER_TIME = 1.6 -- Seconds for the field of view to ease back.
+local TINT_FADE_IN_TIME = 0.35 -- Seconds for the screen tint to fade in.
+local TINT_BRIGHTNESS = 0.06
+local TINT_SATURATION = 0.12
+local SLOW_FALL_FACTOR = 0.65 -- Part of gravity removed while boosted. 0.65 falls at 35% speed.
+local HIGHLIGHT_PULSE_SPEED = 6
+local AURA_RATE = 16 -- Aura particles per second while the boost is strong.
+local PULL_ANIM_TIME = 0.18 -- Seconds for the vape to move from the hand to the mouth.
+local PULL_RETURN_TIME = 0.15 -- Seconds for the vape to move back to the hand.
 local EXHALE_TIME = 1.8 -- Seconds the exhale vapor starts coming out.
 local EXHALE_BONUS_PER_SECOND = 0.12 -- Extra exhale seconds for each second you hold.
 local EXHALE_MAX_BONUS = 1.5 -- Max extra exhale seconds from a long pull.
@@ -489,6 +508,7 @@ local state = {
 	originalC0 = nil,
 	renderConnection = nil,
 	holdStartTime = nil,
+	pullStartTime = nil,
 	exhaleHolder = nil,
 }
 
@@ -496,6 +516,7 @@ local boost = {
 	active = false,
 	fading = false,
 	fadeStartTime = nil,
+	startTime = nil,
 	humanoid = nil,
 	originalWalkSpeed = nil,
 	boostedWalkSpeed = nil,
@@ -503,7 +524,191 @@ local boost = {
 	highlight = nil,
 	generation = 0,
 	connection = nil,
+	liveConnection = nil,
+	tint = nil,
+	extraInstances = {},
+	originalFov = nil,
+	expectedFov = nil,
+	fadeStartFov = nil,
+	fadeStartFill = nil,
+	fadeStartOutline = nil,
+	originalJumpPower = nil,
+	boostedJumpPower = nil,
+	expectedJumpPower = nil,
+	originalJumpHeight = nil,
+	boostedJumpHeight = nil,
+	expectedJumpHeight = nil,
+	doubleJumpUsed = false,
+	cooldownEndsAt = 0,
+	trail = nil,
+	aura = nil,
+	slowFallForce = nil,
+	slowFallBaseY = nil,
 }
+
+local function addBoostHolder(character, basePart, offset)
+	local holder = Instance.new("Part")
+	holder.Name = "VapeBoostHolder"
+	holder.Size = Vector3.new(0.05, 0.05, 0.05)
+	holder.Transparency = 1
+	holder.Anchored = false
+	holder.CanCollide = false
+	holder.CanTouch = false
+	holder.CanQuery = false
+	holder.CastShadow = false
+	holder.Massless = true
+	holder.CFrame = basePart.CFrame * CFrame.new(offset)
+	holder.Parent = character
+
+	local weld = Instance.new("WeldConstraint")
+	weld.Part0 = basePart
+	weld.Part1 = holder
+	weld.Parent = holder
+
+	local attachment = Instance.new("Attachment")
+	attachment.Parent = holder
+
+	table.insert(boost.extraInstances, holder)
+	return attachment
+end
+
+local function createBoostExtras(character)
+	-- Light cyan screen tint.
+	local tint = Instance.new("ColorCorrectionEffect")
+	tint.Name = "VapeBoostTint"
+	tint.Brightness = 0
+	tint.Contrast = 0
+	tint.Saturation = 0
+	tint.TintColor = Color3.fromRGB(120, 225, 255)
+	tint.Parent = Lighting
+	boost.tint = tint
+	table.insert(boost.extraInstances, tint)
+
+	local root = character:FindFirstChild("HumanoidRootPart")
+	if not root then
+		return
+	end
+
+	-- Cyan speed trail between the top and the bottom of the body.
+	local trailTop = addBoostHolder(character, root, Vector3.new(0, 1.3, 0))
+	local trailBottom = addBoostHolder(character, root, Vector3.new(0, -1.3, 0))
+	local trail = Instance.new("Trail")
+	trail.Name = "VapeSpeedTrail"
+	trail.Attachment0 = trailTop
+	trail.Attachment1 = trailBottom
+	trail.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(0, 215, 255)),
+		ColorSequenceKeypoint.new(0.5, Color3.fromRGB(120, 240, 255)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(210, 250, 255)),
+	})
+	trail.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.2),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	trail.Lifetime = 0.35
+	trail.MinLength = 0
+	trail.FaceCamera = true
+	trail.LightEmission = 0.6
+	trail.Parent = trailTop.Parent
+	boost.trail = trail
+	table.insert(boost.extraInstances, trail)
+
+	-- Soft cyan aura around the body.
+	local auraAttachment = addBoostHolder(character, root, Vector3.new(0, 0.4, 0))
+	local aura = Instance.new("ParticleEmitter")
+	aura.Name = "VapeBodyAura"
+	aura.Texture = "rbxasset://textures/particles/smoke_main.dds"
+	aura.Color = ColorSequence.new(Color3.fromRGB(80, 225, 255), Color3.fromRGB(200, 250, 255))
+	aura.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.55),
+		NumberSequenceKeypoint.new(0.5, 0.7),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	aura.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.25),
+		NumberSequenceKeypoint.new(0.5, 0.6),
+		NumberSequenceKeypoint.new(1, 0.9),
+	})
+	aura.Lifetime = NumberRange.new(0.45, 0.85)
+	aura.Rate = AURA_RATE
+	aura.Speed = NumberRange.new(0.3, 1.1)
+	aura.SpreadAngle = Vector2.new(180, 180)
+	aura.Acceleration = Vector3.new(0, 0.6, 0)
+	aura.LightEmission = 0.35
+	aura.LightInfluence = 0.5
+	aura.Rotation = NumberRange.new(0, 360)
+	aura.RotSpeed = NumberRange.new(-60, 60)
+	aura.Enabled = true
+	aura.Parent = auraAttachment
+	boost.aura = aura
+	table.insert(boost.extraInstances, aura)
+
+	-- Slow fall: an upward force cancels part of gravity on your character.
+	if workspace.Gravity > 0 then
+		local forceAttachment = Instance.new("Attachment")
+		forceAttachment.Name = "VapeSlowFallAttachment"
+		forceAttachment.Parent = root
+		local force = Instance.new("VectorForce")
+		force.Name = "VapeSlowFallForce"
+		force.Attachment0 = forceAttachment
+		force.RelativeTo = Enum.ActuatorRelativeTo.World
+		force.ApplyAtCenterOfMass = true
+		force.Force = Vector3.new(0, root.AssemblyMass * workspace.Gravity * SLOW_FALL_FACTOR, 0)
+		force.Parent = root
+		boost.slowFallForce = force
+		boost.slowFallBaseY = force.Force.Y
+		table.insert(boost.extraInstances, force)
+		table.insert(boost.extraInstances, forceAttachment)
+	end
+end
+
+local function destroyBoostExtras()
+	for _, instance in ipairs(boost.extraInstances) do
+		if instance and instance.Parent then
+			instance:Destroy()
+		end
+	end
+	table.clear(boost.extraInstances)
+	boost.tint = nil
+	boost.trail = nil
+	boost.aura = nil
+	boost.slowFallForce = nil
+	boost.slowFallBaseY = nil
+end
+
+local function tryDoubleJump()
+	if not boost.active then
+		return
+	end
+
+	local humanoid = boost.humanoid
+	local character = humanoid and humanoid.Parent
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if not humanoid or not root or humanoid.Health <= 0 then
+		return
+	end
+
+	-- Only in the air, and only one extra jump per boost.
+	if humanoid.FloorMaterial ~= Enum.Material.Air or boost.doubleJumpUsed then
+		return
+	end
+
+	boost.doubleJumpUsed = true
+
+	local jumpVelocity
+	if humanoid.UseJumpPower then
+		jumpVelocity = humanoid.JumpPower
+	else
+		jumpVelocity = math.sqrt(2 * math.max(workspace.Gravity, 1) * math.max(humanoid.JumpHeight, 1))
+	end
+	jumpVelocity = math.clamp(jumpVelocity, 40, 130)
+
+	local velocity = root.AssemblyLinearVelocity
+	root.AssemblyLinearVelocity = Vector3.new(velocity.X, jumpVelocity, velocity.Z)
+	humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+end
+
+local inputConnection = UserInputService.JumpRequest:Connect(tryDoubleJump)
 
 local function mouthOffset(head)
 	return Vector3.new(0, -head.Size.Y * 0.26, -(head.Size.Z * 0.5 + 0.06))
@@ -649,7 +854,7 @@ end
 local HIGHLIGHT_FILL_TRANSPARENCY = 0.82
 local HIGHLIGHT_OUTLINE_TRANSPARENCY = 0.15
 
-local function finishBoost()
+local function finishBoost(applyCooldown)
 	boost.generation += 1
 
 	if boost.connection then
@@ -657,12 +862,28 @@ local function finishBoost()
 		boost.connection = nil
 	end
 
+	if boost.liveConnection then
+		boost.liveConnection:Disconnect()
+		boost.liveConnection = nil
+	end
+
 	local humanoid = boost.humanoid
-	if humanoid and humanoid.Parent and boost.originalWalkSpeed and boost.expectedWalkSpeed then
-		-- Restore only if nothing else changed WalkSpeed while the boost was active.
-		if math.abs(humanoid.WalkSpeed - boost.expectedWalkSpeed) < 0.01 then
+	if humanoid and humanoid.Parent then
+		-- Restore only if nothing else changed a value while the boost was active.
+		if boost.originalWalkSpeed and boost.expectedWalkSpeed and math.abs(humanoid.WalkSpeed - boost.expectedWalkSpeed) < 0.01 then
 			humanoid.WalkSpeed = boost.originalWalkSpeed
 		end
+		if boost.originalJumpPower and boost.expectedJumpPower and math.abs(humanoid.JumpPower - boost.expectedJumpPower) < 0.01 then
+			humanoid.JumpPower = boost.originalJumpPower
+		end
+		if boost.originalJumpHeight and boost.expectedJumpHeight and math.abs(humanoid.JumpHeight - boost.expectedJumpHeight) < 0.01 then
+			humanoid.JumpHeight = boost.originalJumpHeight
+		end
+	end
+
+	local camera = workspace.CurrentCamera
+	if camera and boost.originalFov and boost.expectedFov and math.abs(camera.FieldOfView - boost.expectedFov) < 0.05 then
+		camera.FieldOfView = boost.originalFov
 	end
 
 	if boost.highlight then
@@ -670,14 +891,33 @@ local function finishBoost()
 		boost.highlight = nil
 	end
 
+	destroyBoostExtras()
+
+	if boost.active and applyCooldown then
+		boost.cooldownEndsAt = os.clock() + BOOST_COOLDOWN
+	end
+
 	boost.active = false
 	boost.fading = false
 	boost.fadeStartTime = nil
+	boost.startTime = nil
 	boost.humanoid = nil
 	boost.originalWalkSpeed = nil
 	boost.boostedWalkSpeed = nil
 	boost.expectedWalkSpeed = nil
-end
+	boost.originalFov = nil
+	boost.expectedFov = nil
+	boost.fadeStartFov = nil
+	boost.fadeStartFill = nil
+	boost.fadeStartOutline = nil
+			boost.originalJumpPower = nil
+		boost.boostedJumpPower = nil
+		boost.expectedJumpPower = nil
+		boost.originalJumpHeight = nil
+		boost.boostedJumpHeight = nil
+		boost.expectedJumpHeight = nil
+		boost.doubleJumpUsed = false
+	end
 
 local function beginBoostFade()
 	if not boost.active or boost.fading then
@@ -689,6 +929,11 @@ local function beginBoostFade()
 		boost.connection = nil
 	end
 
+	if boost.liveConnection then
+		boost.liveConnection:Disconnect()
+		boost.liveConnection = nil
+	end
+
 	local humanoid = boost.humanoid
 	if not humanoid or not humanoid.Parent or humanoid.Health <= 0 then
 		finishBoost()
@@ -698,6 +943,13 @@ local function beginBoostFade()
 	boost.generation += 1
 	boost.fading = true
 	boost.fadeStartTime = os.clock()
+
+	local camera = workspace.CurrentCamera
+	boost.fadeStartFov = camera and camera.FieldOfView or nil
+	if boost.highlight then
+		boost.fadeStartFill = boost.highlight.FillTransparency
+		boost.fadeStartOutline = boost.highlight.OutlineTransparency
+	end
 
 	boost.connection = RunService.RenderStepped:Connect(function()
 		if not boost.active or not boost.fading then
@@ -717,13 +969,60 @@ local function beginBoostFade()
 
 		local highlight = boost.highlight
 		if highlight then
-			highlight.FillTransparency = HIGHLIGHT_FILL_TRANSPARENCY + (1 - HIGHLIGHT_FILL_TRANSPARENCY) * alpha
-			highlight.OutlineTransparency = HIGHLIGHT_OUTLINE_TRANSPARENCY
-				+ (1 - HIGHLIGHT_OUTLINE_TRANSPARENCY) * alpha
+			local fillStart = boost.fadeStartFill or HIGHLIGHT_FILL_TRANSPARENCY
+			local outlineStart = boost.fadeStartOutline or HIGHLIGHT_OUTLINE_TRANSPARENCY
+			highlight.FillTransparency = fillStart + (1 - fillStart) * alpha
+			highlight.OutlineTransparency = outlineStart + (1 - outlineStart) * alpha
+		end
+
+		local currentCamera = workspace.CurrentCamera
+		if currentCamera and boost.originalFov and boost.fadeStartFov then
+			local fov = boost.originalFov + (boost.fadeStartFov - boost.originalFov) * (1 - alpha)
+			boost.expectedFov = fov
+			currentCamera.FieldOfView = fov
+		end
+
+		local tint = boost.tint
+		if tint then
+			tint.Brightness = TINT_BRIGHTNESS * (1 - alpha)
+			tint.Saturation = TINT_SATURATION * (1 - alpha)
+		end
+
+		-- Jump boost fades back to the normal jump.
+		if boost.originalJumpPower and boost.boostedJumpPower then
+			local jumpPower = boost.boostedJumpPower + (boost.originalJumpPower - boost.boostedJumpPower) * alpha
+			boost.expectedJumpPower = jumpPower
+			currentHumanoid.JumpPower = jumpPower
+		end
+		if boost.originalJumpHeight and boost.boostedJumpHeight then
+			local jumpHeight = boost.boostedJumpHeight + (boost.originalJumpHeight - boost.boostedJumpHeight) * alpha
+			boost.expectedJumpHeight = jumpHeight
+			currentHumanoid.JumpHeight = jumpHeight
+		end
+
+		-- Speed trail fades out.
+		if boost.trail then
+			boost.trail.Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 0.2 + 0.8 * alpha),
+				NumberSequenceKeypoint.new(1, 1),
+			})
+		end
+
+		-- Body aura slows down and stops.
+		if boost.aura then
+			boost.aura.Rate = AURA_RATE * (1 - alpha)
+			if alpha >= 1 then
+				boost.aura.Enabled = false
+			end
+		end
+
+		-- Slow fall fades back to normal gravity.
+		if boost.slowFallForce and boost.slowFallBaseY then
+			boost.slowFallForce.Force = Vector3.new(0, boost.slowFallBaseY * (1 - alpha), 0)
 		end
 
 		if alpha >= 1 then
-			finishBoost()
+			finishBoost(true)
 		end
 	end)
 end
@@ -743,16 +1042,28 @@ local function scheduleBoostEnd(duration)
 	end)
 end
 
-local function ensureBoost(humanoid, character)
+local function ensureBoost(humanoid, character, holdTime)
 	if boost.active and boost.humanoid ~= humanoid then
 		finishBoost()
 	end
 
-	if not boost.active then
+	local wasActive = boost.active
+	if not wasActive then
+		if os.clock() < boost.cooldownEndsAt then
+			return false
+		end
+
 		boost.active = true
 		boost.humanoid = humanoid
 		boost.originalWalkSpeed = humanoid.WalkSpeed
-		boost.boostedWalkSpeed = humanoid.WalkSpeed * BOOST_MULTIPLIER
+		boost.startTime = os.clock()
+		boost.doubleJumpUsed = false
+		boost.fadeStartFill = nil
+		boost.fadeStartOutline = nil
+
+		local camera = workspace.CurrentCamera
+		boost.originalFov = camera and camera.FieldOfView or nil
+		boost.expectedFov = boost.originalFov
 
 		local highlight = Instance.new("Highlight")
 		highlight.Name = "VapeBoostHighlight"
@@ -764,12 +1075,36 @@ local function ensureBoost(humanoid, character)
 		highlight.DepthMode = Enum.HighlightDepthMode.Occluded
 		highlight.Parent = character
 		boost.highlight = highlight
+
+		-- Jump boost while the boost runs.
+		if humanoid.UseJumpPower then
+			boost.originalJumpPower = humanoid.JumpPower
+			boost.boostedJumpPower = humanoid.JumpPower * JUMP_BOOST_MULTIPLIER
+			boost.expectedJumpPower = boost.boostedJumpPower
+			humanoid.JumpPower = boost.boostedJumpPower
+		else
+			boost.originalJumpHeight = humanoid.JumpHeight
+			boost.boostedJumpHeight = humanoid.JumpHeight * JUMP_BOOST_MULTIPLIER
+			boost.expectedJumpHeight = boost.boostedJumpHeight
+			humanoid.JumpHeight = boost.boostedJumpHeight
+		end
+
+		createBoostExtras(character)
 	end
+
+	-- Scale the speed with the pull time: a short tap is small, a full pull is max.
+	local pull = math.clamp(holdTime / BOOST_FULL_PULL_TIME, 0, 1)
+	local multiplier = BOOST_MIN_MULTIPLIER + (BOOST_MAX_MULTIPLIER - BOOST_MIN_MULTIPLIER) * pull
+	boost.boostedWalkSpeed = boost.originalWalkSpeed * multiplier
 
 	-- Cancel any pending fade or linger timer and use the full boost again.
 	if boost.connection then
 		boost.connection:Disconnect()
 		boost.connection = nil
+	end
+	if boost.liveConnection then
+		boost.liveConnection:Disconnect()
+		boost.liveConnection = nil
 	end
 	boost.generation += 1
 	boost.fading = false
@@ -782,6 +1117,53 @@ local function ensureBoost(humanoid, character)
 
 	boost.expectedWalkSpeed = boost.boostedWalkSpeed
 	humanoid.WalkSpeed = boost.boostedWalkSpeed
+
+	boost.liveConnection = RunService.RenderStepped:Connect(function()
+		if not boost.active or boost.fading then
+			return
+		end
+
+		local currentHumanoid = boost.humanoid
+		if not currentHumanoid or not currentHumanoid.Parent or currentHumanoid.Health <= 0 then
+			finishBoost()
+			return
+		end
+
+		local now = os.clock()
+
+		-- Pulse the highlight while the boost is strong.
+		local highlight = boost.highlight
+		if highlight then
+			local wave = 0.5 + 0.5 * math.sin(now * HIGHLIGHT_PULSE_SPEED)
+			highlight.FillTransparency = 0.88 - 0.12 * wave
+			highlight.OutlineTransparency = 0.30 - 0.20 * wave
+		end
+
+		-- FOV kick: jump up at the start, then ease back to the normal view.
+		local camera = workspace.CurrentCamera
+		if camera and boost.originalFov then
+			local t = math.clamp((now - boost.startTime) / FOV_RECOVER_TIME, 0, 1)
+			local eased = 1 - (1 - t) * (1 - t)
+			local fov = boost.originalFov + FOV_KICK * (1 - eased)
+			boost.expectedFov = fov
+			camera.FieldOfView = fov
+		end
+
+		-- Fade the cyan screen tint in.
+		local tint = boost.tint
+		if tint then
+			local t = math.clamp((now - boost.startTime) / TINT_FADE_IN_TIME, 0, 1)
+			tint.Brightness = TINT_BRIGHTNESS * t
+			tint.Saturation = TINT_SATURATION * t
+		end
+
+		-- Allow one extra jump again after you land.
+		if boost.doubleJumpUsed and currentHumanoid.FloorMaterial ~= Enum.Material.Air then
+			boost.doubleJumpUsed = false
+		end
+	end)
+
+	return true
 end
 
 local function findRightGrip(character, handle)
@@ -803,6 +1185,45 @@ local function findRightGrip(character, handle)
 end
 
 local stopVape
+
+local returnAnim = nil -- { connection, weld, originalC0 }
+
+local function cancelReturnAnimation()
+	if returnAnim then
+		returnAnim.connection:Disconnect()
+		returnAnim = nil
+	end
+end
+
+local function startReturnAnimation(weld, originalC0)
+	cancelReturnAnimation()
+
+	local startC0 = weld.C0
+	local startTime = os.clock()
+	local connection
+	connection = RunService.RenderStepped:Connect(function()
+		if not weld.Parent or not weld.Part0 or not weld.Part1 then
+			connection:Disconnect()
+			if returnAnim and returnAnim.connection == connection then
+				returnAnim = nil
+			end
+			return
+		end
+
+		local alpha = math.clamp((os.clock() - startTime) / PULL_RETURN_TIME, 0, 1)
+		local eased = 1 - (1 - alpha) * (1 - alpha)
+		weld.C0 = startC0:Lerp(originalC0, eased)
+
+		if alpha >= 1 then
+			connection:Disconnect()
+			if returnAnim and returnAnim.connection == connection then
+				returnAnim = nil
+			end
+		end
+	end)
+
+	returnAnim = { connection = connection, weld = weld, originalC0 = originalC0 }
+end
 
 local function updateVapePosition()
 	if not state.active then
@@ -840,7 +1261,18 @@ local function updateVapePosition()
 
 	-- RightGrip keeps: Part0.CFrame * C0 = Part1.CFrame * C1
 	-- Part0 is the hand and Part1 is the Handle, so set C0 to reach the mouth.
-	weld.C0 = weld.Part0.CFrame:Inverse() * targetHandleCFrame * weld.C1
+	local targetC0 = weld.Part0.CFrame:Inverse() * targetHandleCFrame * weld.C1
+	local alpha = 1
+	if state.pullStartTime and state.originalC0 then
+		alpha = math.clamp((os.clock() - state.pullStartTime) / PULL_ANIM_TIME, 0, 1)
+		-- Ease out: fast at the start, slow at the mouth.
+		alpha = 1 - (1 - alpha) * (1 - alpha)
+	end
+	if alpha < 1 and state.originalC0 then
+		weld.C0 = state.originalC0:Lerp(targetC0, alpha)
+	else
+		weld.C0 = targetC0
+	end
 
 	-- Holding too long causes damage, a cough, and releases the vape.
 	if state.holdStartTime then
@@ -879,7 +1311,7 @@ stopVape = function(skipEffects)
 	local weld = state.weld
 	local handle = state.handle
 	if weld and weld.Parent and handle and weld.Part1 == handle and state.originalC0 then
-		weld.C0 = state.originalC0
+		startReturnAnimation(weld, state.originalC0)
 	end
 
 	local head = state.head
@@ -895,8 +1327,9 @@ stopVape = function(skipEffects)
 
 	if not skipEffects and alive and humanoid and character then
 		-- The speed boost starts only after you let go.
-		ensureBoost(humanoid, character)
-		scheduleBoostEnd(getBoostDuration(holdTime))
+		if ensureBoost(humanoid, character, holdTime) then
+			scheduleBoostEnd(getBoostDuration(holdTime))
+		end
 	end
 
 	state.tool = nil
@@ -907,10 +1340,16 @@ stopVape = function(skipEffects)
 	state.weld = nil
 	state.originalC0 = nil
 	state.holdStartTime = nil
+	state.pullStartTime = nil
 end
 
 local function startVape(tool)
 	if state.active then
+		return
+	end
+
+	-- The pull has the same cooldown as the boost effects.
+	if os.clock() < boost.cooldownEndsAt then
 		return
 	end
 
@@ -941,8 +1380,14 @@ local function startVape(tool)
 	state.head = head
 	state.handle = handle
 	state.weld = weld
-	state.originalC0 = weld.C0
+	if returnAnim and returnAnim.weld == weld then
+		state.originalC0 = returnAnim.originalC0
+		cancelReturnAnimation()
+	else
+		state.originalC0 = weld.C0
+	end
 	state.holdStartTime = os.clock()
+	state.pullStartTime = state.holdStartTime
 
 	playSound(handle, SOUNDS.click, 0.25, 1.3)
 	playSound(handle, SOUNDS.inhale, 0.5, 1.1)
@@ -982,6 +1427,7 @@ local function setupCharacter(character)
 	stopExhale()
 	stopEquipMusic()
 	stopVape(true)
+	cancelReturnAnimation()
 	finishBoost()
 	clearToolConnections()
 
@@ -1037,6 +1483,7 @@ local function cleanupAll()
 	stopExhale()
 	stopEquipMusic()
 	stopVape(true)
+	cancelReturnAnimation()
 	finishBoost()
 	clearToolConnections()
 
@@ -1053,6 +1500,11 @@ local function cleanupAll()
 	if characterRemovingConnection then
 		characterRemovingConnection:Disconnect()
 		characterRemovingConnection = nil
+	end
+
+	if inputConnection then
+		inputConnection:Disconnect()
+		inputConnection = nil
 	end
 
 	destroyCreatedVapes()
@@ -1078,6 +1530,7 @@ characterRemovingConnection = player.CharacterRemoving:Connect(function()
 	stopExhale()
 	stopEquipMusic()
 	stopVape(true)
+	cancelReturnAnimation()
 	finishBoost()
 end)
 

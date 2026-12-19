@@ -4,9 +4,10 @@ Client-sided Roblox Luau script that adds an "ISRAVAPE" Tool to your Backpack.
 
 ## Features
 
-- Hold LMB: the vape moves to your mouth and plays the inhale sound.
-- Release: speed boost (16 to 28), cyan highlight, exhale vapor and sound.
-- Longer pull: more and bigger smoke.
+- Hold LMB: the vape moves smoothly to your mouth and plays the inhale sound.
+- Release: speed boost, jump boost, one double jump, slow fall, pulsing cyan highlight, speed trail, body aura, FOV kick, cyan screen tint, exhale vapor and sound.
+- Longer pull: stronger and longer boost, and more and bigger smoke.
+- All boost effects fade away slowly when the boost ends. Then a 4 second cooldown blocks the next pull.
 - Hold for about 15 seconds: damage and cough.
 - The clock and date on the screen show your local system time.
 - The model matches the ISRAVAPE picture: blue body, silver flag bands, screen, glass pod, black mouthpiece.
