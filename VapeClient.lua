@@ -1,64 +1,35 @@
 --!nonstrict
 -- VapeClient.lua
 --
--- A client-only Tool that gives you a vape in your Backpack.
+-- A client-only Tool that gives you an "ISRAVAPE" vape in your Backpack.
 --
--- Hold left mouse button while the Tool is equipped to:
+-- The screen on the vape is a small touch interface:
+--   * Home: clock, date, battery and app tiles (GAMES, MUSIC, STATS, ABOUT).
+--   * GAMES: Tic Tac Toe (you vs the CPU), Snake and Tap Challenge.
+--   * STATS: your best game scores.
+--   * ABOUT: ISRAVAPE art and "Made in Tel Aviv".
+--   * MUSIC: turns the Hava Nagila loop on and off while the vape is equipped.
+--
+-- Hold left mouse button (not on the screen) while the Tool is equipped to:
 --   * move the vape smoothly to your character's mouth,
 --   * play a device click and inhale sound.
 -- Release the button to:
 --   * return the vape to your hand,
---   * exhale vapor from your character's mouth and play an exhale sound,
---   * get a boost for a few seconds: faster run, higher jumps, one double jump,
---     slow falling, a pulsing cyan highlight, a speed trail, a body aura,
---     a small field of view kick and a light cyan screen tint.
---   * start a short cooldown before you can pull again.
--- A longer pull makes the boost stronger and longer, and the exhale longer.
--- All boost effects then fade away slowly, and the smoke fades too.
--- Each release does a vape trick based on the pull length:
---   * short pull: smoke ring,
---   * medium pull: ghost inhale,
---   * long pull: French inhale.
--- Do smoke ring, then ghost inhale, then French inhale within 20 seconds
--- to complete the combo: more speed, a longer boost, and a vapor burst.
--- If you hold the button too long (15 seconds), you take small damage, cough,
--- and the vape releases automatically.
+--   * exhale vapor from your character's mouth and play an exhale sound.
 --
 -- How to use in Roblox Studio:
 --   1. Put this code in a LocalScript under StarterPlayer > StarterPlayerScripts.
 --      (StarterCharacterScripts also works.)
---   2. Play the game, select "ISRAVAPE" in the hotbar, then hold left mouse button.
+--   2. Play the game, select "ISRAVAPE" in the hotbar, then tap the screen or
+--      hold left mouse button to vape.
 --
--- This runs on your client only. The server does not see the Tool or the speed
--- change. A game with its own speed controller or anti-cheat can override it.
+-- This runs on your client only. The server does not see the Tool.
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
-local Lighting = game:GetService("Lighting")
-local UserInputService = game:GetService("UserInputService")
 
 local player = Players.LocalPlayer
 
-local BOOST_MIN_MULTIPLIER = 1.5 -- WalkSpeed factor after a short pull.
-local BOOST_MAX_MULTIPLIER = 2.25 -- WalkSpeed factor after a full pull.
-local BOOST_FULL_PULL_TIME = 6 -- A pull this long gives the max WalkSpeed factor.
-local BOOST_LINGER_TIME = 6 -- Seconds the full speed boost lasts after a short pull.
-local BOOST_LINGER_PER_SECOND = 0.75 -- Extra boost seconds for each second you hold.
-local BOOST_LINGER_MAX_BONUS = 12 -- Max extra boost seconds from a long pull.
-local BOOST_FADE_TIME = 2.5 -- Seconds for the speed, highlight, FOV and tint to fade away.
-local BOOST_COOLDOWN = 4 -- Seconds after a boost ends before the next boost can start.
-local JUMP_BOOST_MULTIPLIER = 1.4 -- Jump power or height factor while the boost runs.
-local FOV_KICK = 12 -- Extra field of view at the start of the boost.
-local FOV_RECOVER_TIME = 1.6 -- Seconds for the field of view to ease back.
-local TINT_FADE_IN_TIME = 0.35 -- Seconds for the screen tint to fade in.
-local TINT_BRIGHTNESS = 0.06
-local TINT_SATURATION = 0.12
-local SLOW_FALL_FACTOR = 0.65 -- Part of gravity removed while boosted. 0.65 falls at 35% speed.
-local HIGHLIGHT_PULSE_SPEED = 6
-local AURA_RATE = 16 -- Aura particles per second while the boost is strong.
-local AURA_MAX_LIFETIME = 0.85 -- Longest life of one aura particle in seconds.
-local AURA_ALPHA_START = 0.55 -- Aura particle transparency when it is born.
-local AURA_ALPHA_MID = 0.7 -- Aura particle transparency at half of its life.
 local PULL_ANIM_TIME = 0.18 -- Seconds for the vape to move from the hand to the mouth.
 local PULL_RETURN_TIME = 0.15 -- Seconds for the vape to move back to the hand.
 local EXHALE_TIME = 1.8 -- Seconds the exhale vapor starts coming out.
@@ -66,35 +37,20 @@ local EXHALE_BONUS_PER_SECOND = 0.12 -- Extra exhale seconds for each second you
 local EXHALE_MAX_BONUS = 1.5 -- Max extra exhale seconds from a long pull.
 local EXHALE_FULL_PULL_TIME = 6 -- A pull this long (in seconds) gives the most smoke.
 local SMOKE_FADE_TIME = 1.9 -- Seconds the last smoke lasts after the exhale ends.
-local HOLD_DAMAGE_LIMIT = 15 -- Seconds of continuous holding before damage.
-local HOLD_DAMAGE = 5 -- Health lost per damage tick.
-
--- Vape trick combo. A short pull does a smoke ring, a medium pull does a
--- ghost inhale, and a long pull does a French inhale.
-local TRICK_RING_MAX_HOLD = 0.55 -- Pulls shorter than this make a smoke ring.
-local TRICK_GHOST_MAX_HOLD = 2 -- Pulls shorter than this make a ghost inhale. Longer pulls make a French inhale.
-local COMBO_WINDOW = 20 -- Seconds to start the next trick in the combo.
-local COMBO_BOOST_MULTIPLIER = 1.2 -- Extra WalkSpeed factor when the combo is complete.
-local COMBO_DURATION_BONUS = 3 -- Extra boost seconds when the combo is complete.
-local COMBO_MESSAGE_TIME = 2 -- Seconds the trick message stays on the screen.
-local RING_POINTS = 12 -- Smoke puffs around the smoke ring.
-local RING_RADIUS = 0.34 -- Size of the smoke ring in studs.
-local RING_TIME = 0.85 -- Seconds the smoke ring keeps blowing.
-local GHOST_FORWARD_TIME = 0.4 -- Seconds the ghost inhale puff goes forward.
-local GHOST_BACK_TIME = 0.55 -- Seconds the ghost inhale cloud comes back in.
-local GHOST_DISTANCE = 2.6 -- Studs in front of the mouth where the cloud starts.
-local FRENCH_TIME = 1.25 -- Seconds the French inhale stream blows.
 
 local VAPE_SCALE = 1 -- Size of the vape model. 1 is the original size.
 local VAPE_TILT = CFrame.Angles(math.rad(22), 0, 0)
 local VAPE_TIP_HEIGHT = 0.714 * VAPE_SCALE -- Mouthpiece tip height above the Handle center.
+
+local TAP_TIME = 15 -- Seconds of one Tap Challenge round.
+local TAP_TARGET_SIZE = 48 -- Size of the orange tap target in pixels.
+local SNAKE_TICK = 0.28 -- Seconds between two snake moves.
 
 -- Public Roblox audio. Change these IDs if you want different sounds.
 local SOUNDS = {
 	click = "rbxassetid://12221990", -- electronicpingshort.wav
 	inhale = "rbxassetid://9125805579", -- Rising Whoosh Hissing Build Up (SFX)
 	exhale = "rbxassetid://9126229255", -- Whoosh By Fast Airy Swooshing (SFX)
-	cough = "rbxassetid://9114558177", -- Gasp Wheeze 5 (male coughing) (SFX)
 	havaNagila = "rbxassetid://1845924914", -- Hava Nagila (APM Music)
 }
 
@@ -176,6 +132,40 @@ local function addText(parent, text, x, y, width, height, color, font, xAlign, s
 	return label
 end
 
+local function addButton(parent, text, x, y, width, height, options)
+	options = options or {}
+
+	local button = Instance.new("TextButton")
+	button.Name = options.name or "Button"
+	button.Position = UDim2.fromOffset(x, y)
+	button.Size = UDim2.fromOffset(width, height)
+	button.BackgroundColor3 = options.color or Color3.fromRGB(12, 46, 112)
+	button.BorderSizePixel = 0
+	button.Text = text
+	button.TextColor3 = options.textColor or Color3.fromRGB(190, 240, 255)
+	button.Font = options.font or Enum.Font.SourceSansBold
+	button.TextScaled = true
+	button.AutoButtonColor = true
+	button.Parent = parent
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = options.corner or UDim.new(0, 8)
+	corner.Parent = button
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = options.strokeColor or Color3.fromRGB(0, 178, 255)
+	stroke.Thickness = options.strokeThickness or 2
+	stroke.Parent = button
+
+	if options.maxTextSize then
+		local limit = Instance.new("UITextSizeConstraint")
+		limit.MaxTextSize = options.maxTextSize
+		limit.Parent = button
+	end
+
+	return button
+end
+
 local function addStar(parent, centerX, centerY, radius, thickness, color)
 	local side = radius * math.sqrt(3)
 
@@ -206,53 +196,9 @@ local function addFlagBand(part, face, canvasSize, starRadius)
 	addStar(gui, canvasSize.X / 2, canvasSize.Y / 2, starRadius, 10, Color3.fromRGB(22, 62, 175))
 end
 
-local function addScreen(part, face)
-	local gui = makeSurfaceGui(part, face, Vector2.new(300, 460))
-
-	local screen = addRect(gui, 21, 23, 258, 414, Color3.fromRGB(7, 22, 68), 0, UDim.new(0, 14))
-	local glow = Instance.new("UIGradient")
-	glow.Color = ColorSequence.new(Color3.fromRGB(30, 110, 215), Color3.fromRGB(5, 16, 52))
-	glow.Rotation = 90
-	glow.Parent = screen
-	local border = Instance.new("UIStroke")
-	border.Color = Color3.fromRGB(0, 178, 255)
-	border.Thickness = 3
-	border.Parent = screen
-
-	local cyanText = Color3.fromRGB(190, 240, 255)
-	local timeLabel = addText(screen, "", 12, 10, 120, 38, cyanText, Enum.Font.Code)
-	local dateLabel = addText(screen, "", 12, 50, 104, 18, Color3.fromRGB(150, 220, 255), Enum.Font.Code)
-
-	-- Keep the clock on the local system time. This stops when the tool is removed.
-	task.spawn(function()
-		local lastStamp = nil
-
-		while gui.Parent do
-			local now = DateTime.now():ToLocalTime()
-			local stamp = string.format("%02d:%02d %02d.%02d.%04d", now.Hour, now.Minute, now.Day, now.Month, now.Year)
-
-			if stamp ~= lastStamp then
-				lastStamp = stamp
-				timeLabel.Text = string.format("%02d:%02d", now.Hour, now.Minute)
-				dateLabel.Text = string.format("%02d.%02d.%04d", now.Day, now.Month, now.Year)
-			end
-
-			task.wait(0.25)
-		end
-	end)
-
-	-- Battery icon and charge.
-	local battery = addRect(screen, 176, 17, 32, 17, Color3.fromRGB(190, 240, 255), 1)
-	local batteryStroke = Instance.new("UIStroke")
-	batteryStroke.Color = Color3.fromRGB(190, 240, 255)
-	batteryStroke.Thickness = 2
-	batteryStroke.Parent = battery
-	addRect(screen, 179, 20, 22, 11, Color3.fromRGB(140, 235, 255), 0)
-	addRect(screen, 209, 22, 3, 7, Color3.fromRGB(190, 240, 255), 0)
-	addText(screen, "69%", 214, 10, 40, 30, cyanText, Enum.Font.Code)
-
-	-- Picture area with a blue-lit man in sunglasses, suit and smoke.
-	local photo = addRect(screen, 10, 84, 238, 168, Color3.fromRGB(12, 46, 110), 0, UDim.new(0, 6))
+-- Picture area with a blue-lit man in sunglasses, suit and smoke.
+local function addVapeArt(parent, x, y)
+	local photo = addRect(parent, x, y, 238, 168, Color3.fromRGB(12, 46, 110), 0, UDim.new(0, 6))
 	local photoShade = Instance.new("UIGradient")
 	photoShade.Color = ColorSequence.new(Color3.fromRGB(26, 104, 200), Color3.fromRGB(4, 12, 40))
 	photoShade.Rotation = 90
@@ -293,41 +239,785 @@ local function addScreen(part, face)
 	addRect(photo, 156, 57, 14, 10, Color3.fromRGB(6, 10, 18), 0, UDim.new(0, 3))
 	addRect(photo, 152, 60, 4, 3, Color3.fromRGB(6, 10, 18), 0)
 	addRect(photo, 149, 80, 10, 2, Color3.fromRGB(90, 100, 120), 0)
+end
 
-	addText(
-		screen,
-		"ISRAVAPE",
-		0,
-		262,
-		258,
-		40,
-		Color3.fromRGB(170, 235, 255),
-		Enum.Font.SourceSansBold,
-		Enum.TextXAlignment.Center,
-		Color3.fromRGB(0, 140, 255)
-	)
+local SNAKE_COLS = 13
+local SNAKE_ROWS = 15
 
+local app = {
+	page = "home",
+	musicOn = true,
+	musicSound = nil,
+	equipped = false,
+	tool = nil,
+	screens = {},
+	ttt = { cells = { 0, 0, 0, 0, 0, 0, 0, 0, 0 }, result = "" },
+	snake = {
+		generation = 0,
+		status = "idle",
+		score = 0,
+		best = 0,
+		body = {},
+		apple = nil,
+		dir = { x = 1, y = 0 },
+		nextDir = nil,
+	},
+	tap = { generation = 0, playing = false, score = 0, best = 0, timeLeft = TAP_TIME, x = 0, y = 0 },
+}
+
+local refreshScreens
+local setPage
+local toggleMusic
+
+-- Tic Tac Toe: you are X, the CPU is O.
+local TTT_WINS = {
+	{ 1, 2, 3 },
+	{ 4, 5, 6 },
+	{ 7, 8, 9 },
+	{ 1, 4, 7 },
+	{ 2, 5, 8 },
+	{ 3, 6, 9 },
+	{ 1, 5, 9 },
+	{ 3, 5, 7 },
+}
+
+local function tttWinner(cells)
+	for _, line in ipairs(TTT_WINS) do
+		local a, b, c = cells[line[1]], cells[line[2]], cells[line[3]]
+		if a ~= 0 and a == b and b == c then
+			return a
+		end
+	end
+
+	return 0
+end
+
+local function tttBoardFull(cells)
+	for i = 1, 9 do
+		if cells[i] == 0 then
+			return false
+		end
+	end
+
+	return true
+end
+
+local function tttResetBoard()
+	app.ttt.cells = { 0, 0, 0, 0, 0, 0, 0, 0, 0 }
+	app.ttt.result = ""
+end
+
+local function tttNewRound()
+	tttResetBoard()
+	refreshScreens()
+end
+
+local function tttCheckResult()
+	local cells = app.ttt.cells
+	local winner = tttWinner(cells)
+	if winner == 1 then
+		app.ttt.result = "win"
+	elseif winner == 2 then
+		app.ttt.result = "lose"
+	elseif tttBoardFull(cells) then
+		app.ttt.result = "draw"
+	end
+
+	return app.ttt.result ~= ""
+end
+
+local function tttCpuMove()
+	local cells = app.ttt.cells
+
+	local function findMove(mark)
+		for _, line in ipairs(TTT_WINS) do
+			local count = 0
+			local empty = nil
+			for i = 1, 3 do
+				local value = cells[line[i]]
+				if value == mark then
+					count += 1
+				elseif value == 0 then
+					empty = line[i]
+				end
+			end
+			if count == 2 and empty then
+				return empty
+			end
+		end
+
+		return nil
+	end
+
+	local move = findMove(2) or findMove(1)
+	if not move then
+		local free = {}
+		for i = 1, 9 do
+			if cells[i] == 0 then
+				table.insert(free, i)
+			end
+		end
+		if #free > 0 then
+			move = free[math.random(1, #free)]
+		end
+	end
+
+	if move then
+		cells[move] = 2
+	end
+end
+
+local function tttTap(index)
+	if app.page ~= "ttt" or app.ttt.result ~= "" then
+		return
+	end
+
+	local cells = app.ttt.cells
+	if cells[index] ~= 0 then
+		return
+	end
+
+	cells[index] = 1
+	if not tttCheckResult() then
+		tttCpuMove()
+		tttCheckResult()
+	end
+
+	refreshScreens()
+end
+
+-- Snake.
+local function snakePlaceApple()
+	local snake = app.snake
+	local free = {}
+	for y = 1, SNAKE_ROWS do
+		for x = 1, SNAKE_COLS do
+			local taken = false
+			for _, seg in ipairs(snake.body) do
+				if seg.x == x and seg.y == y then
+					taken = true
+					break
+				end
+			end
+			if not taken then
+				table.insert(free, { x = x, y = y })
+			end
+		end
+	end
+
+	if #free > 0 then
+		snake.apple = free[math.random(1, #free)]
+	else
+		snake.apple = nil
+	end
+end
+
+local function snakeReset()
+	local snake = app.snake
+	snake.generation += 1
+	snake.status = "idle"
+	snake.score = 0
+	snake.dir = { x = 1, y = 0 }
+	snake.nextDir = nil
+	snake.body = {}
+
+	local startY = math.floor(SNAKE_ROWS / 2) + 1
+	for i = 1, 3 do
+		table.insert(snake.body, { x = 4 - (i - 1), y = startY })
+	end
+
+	snakePlaceApple()
+end
+
+local function snakeStop()
+	local snake = app.snake
+	snake.generation += 1
+	if snake.status == "playing" then
+		snake.status = "idle"
+	end
+end
+
+local function snakeInput(dx, dy)
+	local snake = app.snake
+	if snake.status ~= "playing" then
+		return
+	end
+
+	local current = snake.nextDir or snake.dir
+	if dx == -current.x and dy == -current.y then
+		return
+	end
+	if dx == current.x and dy == current.y then
+		return
+	end
+
+	snake.nextDir = { x = dx, y = dy }
+end
+
+local function snakeStep()
+	local snake = app.snake
+	if snake.status ~= "playing" then
+		return
+	end
+
+	if snake.nextDir then
+		if not (snake.nextDir.x == -snake.dir.x and snake.nextDir.y == -snake.dir.y) then
+			snake.dir = snake.nextDir
+		end
+		snake.nextDir = nil
+	end
+
+	local head = snake.body[1]
+	local nx = head.x + snake.dir.x
+	local ny = head.y + snake.dir.y
+	if nx < 1 or nx > SNAKE_COLS or ny < 1 or ny > SNAKE_ROWS then
+		snake.status = "over"
+		if snake.score > snake.best then
+			snake.best = snake.score
+		end
+		return
+	end
+
+	local eating = snake.apple ~= nil and snake.apple.x == nx and snake.apple.y == ny
+	local limit = eating and #snake.body or #snake.body - 1
+	for i = 1, limit do
+		if snake.body[i].x == nx and snake.body[i].y == ny then
+			snake.status = "over"
+			if snake.score > snake.best then
+				snake.best = snake.score
+			end
+			return
+		end
+	end
+
+	table.insert(snake.body, 1, { x = nx, y = ny })
+	if eating then
+		snake.score += 1
+		if snake.score > snake.best then
+			snake.best = snake.score
+		end
+		snakePlaceApple()
+	else
+		table.remove(snake.body)
+	end
+end
+
+local function snakeStartGame()
+	snakeReset()
+	local snake = app.snake
+	snake.status = "playing"
+	local generation = snake.generation
+	refreshScreens()
+
+	task.spawn(function()
+		while generation == snake.generation and app.page == "snake" do
+			task.wait(SNAKE_TICK)
+			if generation ~= snake.generation or app.page ~= "snake" then
+				break
+			end
+			snakeStep()
+			refreshScreens()
+			if snake.status ~= "playing" then
+				break
+			end
+		end
+		refreshScreens()
+	end)
+end
+
+-- Tap Challenge.
+local function tapPlaceTarget()
+	local tap = app.tap
+	tap.x = math.random(0, 210 - TAP_TARGET_SIZE)
+	tap.y = math.random(0, 196 - TAP_TARGET_SIZE)
+end
+
+local function tapReset()
+	local tap = app.tap
+	tap.generation += 1
+	tap.playing = false
+	tap.score = 0
+	tap.timeLeft = TAP_TIME
+	tapPlaceTarget()
+end
+
+local function tapStop()
+	local tap = app.tap
+	tap.generation += 1
+	if tap.playing then
+		tap.playing = false
+		if tap.score > tap.best then
+			tap.best = tap.score
+		end
+	end
+end
+
+local function tapTargetTap()
+	local tap = app.tap
+	if not tap.playing then
+		return
+	end
+
+	tap.score += 1
+	if tap.score > tap.best then
+		tap.best = tap.score
+	end
+	tapPlaceTarget()
+	refreshScreens()
+end
+
+local function tapStartGame()
+	tapReset()
+	local tap = app.tap
+	tap.playing = true
+	local generation = tap.generation
+	refreshScreens()
+
+	task.spawn(function()
+		while generation == tap.generation and app.page == "tap" do
+			task.wait(0.25)
+			if generation ~= tap.generation or app.page ~= "tap" then
+				break
+			end
+			tap.timeLeft = math.max(tap.timeLeft - 0.25, 0)
+			if tap.timeLeft <= 0 then
+				tap.playing = false
+				if tap.score > tap.best then
+					tap.best = tap.score
+				end
+				break
+			end
+			refreshScreens()
+		end
+		refreshScreens()
+	end)
+end
+
+-- Music that plays in a loop while the tool is equipped and music is on.
+local function stopMusicSound()
+	if app.musicSound then
+		app.musicSound:Stop()
+		app.musicSound:Destroy()
+		app.musicSound = nil
+	end
+end
+
+local function startMusicSound()
+	stopMusicSound()
+
+	local tool = app.tool
+	if not tool or not tool.Parent then
+		return
+	end
+
+	local sound = Instance.new("Sound")
+	sound.Name = "VapeMusic"
+	sound.SoundId = SOUNDS.havaNagila
+	sound.Volume = 0.5
+	sound.Looped = true
+	sound.Parent = tool
+	sound:Play()
+
+	app.musicSound = sound
+end
+
+local function resetApp()
+	app.page = "home"
+	app.equipped = false
+	app.tool = nil
+	stopMusicSound()
+	snakeStop()
+	snakeReset()
+	tapStop()
+	tapReset()
+	tttResetBoard()
+	table.clear(app.screens)
+end
+
+local function addScreen(part, face)
+	local gui = makeSurfaceGui(part, face, Vector2.new(300, 460))
+
+	local screen = addRect(gui, 21, 23, 258, 414, Color3.fromRGB(7, 22, 68), 0, UDim.new(0, 14))
+	local glow = Instance.new("UIGradient")
+	glow.Color = ColorSequence.new(Color3.fromRGB(30, 110, 215), Color3.fromRGB(5, 16, 52))
+	glow.Rotation = 90
+	glow.Parent = screen
+	local border = Instance.new("UIStroke")
+	border.Color = Color3.fromRGB(0, 178, 255)
+	border.Thickness = 3
+	border.Parent = screen
+
+	local cyanText = Color3.fromRGB(190, 240, 255)
+	local dimText = Color3.fromRGB(120, 180, 230)
 	local cyanLine = Color3.fromRGB(90, 200, 255)
-	addRect(screen, 26, 317, 80, 2, cyanLine, 0)
-	addRect(screen, 152, 317, 80, 2, cyanLine, 0)
-	addStar(screen, 129, 318, 12, 4, Color3.fromRGB(120, 220, 255))
-	addText(
-		screen,
-		"Made in Tel Aviv",
-		118,
-		340,
-		128,
-		14,
-		Color3.fromRGB(150, 210, 255),
-		Enum.Font.SourceSans,
-		Enum.TextXAlignment.Right
-	)
+
+	local timeLabel = addText(screen, "", 12, 6, 120, 34, cyanText, Enum.Font.Code)
+	local dateLabel = addText(screen, "", 12, 40, 104, 16, Color3.fromRGB(150, 220, 255), Enum.Font.Code)
+
+	-- Keep the clock on the local system time. This stops when the tool is removed.
+	task.spawn(function()
+		local lastStamp = nil
+
+		while gui.Parent do
+			local now = DateTime.now():ToLocalTime()
+			local stamp = string.format("%02d:%02d %02d.%02d.%04d", now.Hour, now.Minute, now.Day, now.Month, now.Year)
+
+			if stamp ~= lastStamp then
+				lastStamp = stamp
+				timeLabel.Text = string.format("%02d:%02d", now.Hour, now.Minute)
+				dateLabel.Text = string.format("%02d.%02d.%04d", now.Day, now.Month, now.Year)
+			end
+
+			task.wait(0.25)
+		end
+	end)
+
+	-- Battery icon and charge.
+	local battery = addRect(screen, 176, 14, 32, 17, Color3.fromRGB(190, 240, 255), 1)
+	local batteryStroke = Instance.new("UIStroke")
+	batteryStroke.Color = Color3.fromRGB(190, 240, 255)
+	batteryStroke.Thickness = 2
+	batteryStroke.Parent = battery
+	addRect(screen, 179, 17, 22, 11, Color3.fromRGB(140, 235, 255), 0)
+	addRect(screen, 209, 19, 3, 7, Color3.fromRGB(190, 240, 255), 0)
+	addText(screen, "69%", 214, 7, 40, 28, cyanText, Enum.Font.Code)
+
+	addRect(screen, 10, 58, 238, 2, Color3.fromRGB(0, 130, 210), 0)
+
+	local function makePage()
+		local page = Instance.new("Frame")
+		page.BackgroundTransparency = 1
+		page.Position = UDim2.fromOffset(0, 62)
+		page.Size = UDim2.fromOffset(258, 352)
+		page.BorderSizePixel = 0
+		page.Visible = false
+		page.Parent = screen
+		return page
+	end
+
+	local function addHeader(page, title, backAction, titleWidth)
+		local back = addButton(page, "< BACK", 10, 8, 62, 26, {
+			font = Enum.Font.Code,
+			corner = UDim.new(0, 6),
+			maxTextSize = 16,
+		})
+		back.Activated:Connect(backAction)
+		addText(page, title, 74, 8, titleWidth or 174, 26, cyanText, Enum.Font.SourceSansBold, Enum.TextXAlignment.Center)
+	end
+
+	-- Home page.
+	local home = makePage()
+	addText(home, "ISRAVAPE", 0, 0, 258, 30, Color3.fromRGB(170, 235, 255), Enum.Font.SourceSansBold, Enum.TextXAlignment.Center, Color3.fromRGB(0, 140, 255))
+	addRect(home, 30, 42, 84, 2, cyanLine, 0)
+	addRect(home, 144, 42, 84, 2, cyanLine, 0)
+	addStar(home, 129, 43, 10, 3, Color3.fromRGB(120, 220, 255))
+
+	local tileOptions = {
+		corner = UDim.new(0, 10),
+		color = Color3.fromRGB(11, 44, 110),
+		strokeColor = Color3.fromRGB(0, 178, 255),
+		strokeThickness = 2,
+		maxTextSize = 24,
+	}
+	local gamesTile = addButton(home, "GAMES", 22, 64, 102, 84, tileOptions)
+	gamesTile.Activated:Connect(function()
+		setPage("games")
+	end)
+	local musicTile = addButton(home, "MUSIC: ON", 134, 64, 102, 84, tileOptions)
+	musicTile.Activated:Connect(toggleMusic)
+	local statsTile = addButton(home, "STATS", 22, 160, 102, 84, tileOptions)
+	statsTile.Activated:Connect(function()
+		setPage("stats")
+	end)
+	local aboutTile = addButton(home, "ABOUT", 134, 160, 102, 84, tileOptions)
+	aboutTile.Activated:Connect(function()
+		setPage("about")
+	end)
+	addText(home, "TAP AN APP", 0, 258, 258, 14, dimText, Enum.Font.Code, Enum.TextXAlignment.Center)
+	addText(home, "Made in Tel Aviv", 118, 324, 128, 14, Color3.fromRGB(150, 210, 255), Enum.Font.SourceSans, Enum.TextXAlignment.Right)
+
+	-- Games menu page.
+	local gamesPage = makePage()
+	addHeader(gamesPage, "GAMES", function()
+		setPage("home")
+	end)
+	local tttTile = addButton(gamesPage, "TIC TAC TOE", 24, 52, 210, 52, { maxTextSize = 26 })
+	tttTile.Activated:Connect(function()
+		setPage("ttt")
+	end)
+	local snakeTile = addButton(gamesPage, "SNAKE", 24, 114, 210, 52, { maxTextSize = 26 })
+	snakeTile.Activated:Connect(function()
+		setPage("snake")
+	end)
+	local tapTile = addButton(gamesPage, "TAP CHALLENGE", 24, 176, 210, 52, { maxTextSize = 26 })
+	tapTile.Activated:Connect(function()
+		setPage("tap")
+	end)
+	addText(gamesPage, "PICK A GAME", 0, 250, 258, 14, dimText, Enum.Font.Code, Enum.TextXAlignment.Center)
+
+	-- Tic Tac Toe page.
+	local tttPage = makePage()
+	addHeader(tttPage, "TIC TAC TOE", function()
+		setPage("games")
+	end)
+	local tttStatus = addText(tttPage, "", 10, 38, 238, 22, cyanText, Enum.Font.SourceSansBold, Enum.TextXAlignment.Center)
+	local tttButtons = {}
+	for index = 1, 9 do
+		local row = math.floor((index - 1) / 3)
+		local col = (index - 1) % 3
+		local cell = addButton(tttPage, "", 31 + col * 68, 68 + row * 68, 60, 60, {
+			maxTextSize = 42,
+			color = Color3.fromRGB(8, 30, 84),
+			corner = UDim.new(0, 8),
+		})
+		cell.Activated:Connect(function()
+			tttTap(index)
+		end)
+		tttButtons[index] = cell
+	end
+	local tttNewButton = addButton(tttPage, "NEW ROUND", 60, 274, 138, 28, { maxTextSize = 18 })
+	tttNewButton.Activated:Connect(tttNewRound)
+	addText(tttPage, "YOU: X   CPU: O", 0, 310, 258, 14, dimText, Enum.Font.Code, Enum.TextXAlignment.Center)
+
+	-- Snake page.
+	local snakePage = makePage()
+	addHeader(snakePage, "SNAKE", function()
+		setPage("games")
+	end, 80)
+	local snakeScoreLabel = addText(snakePage, "SCORE 0", 154, 8, 94, 26, cyanText, Enum.Font.Code, Enum.TextXAlignment.Right)
+
+	local snakeCells = {}
+	for y = 1, SNAKE_ROWS do
+		for x = 1, SNAKE_COLS do
+			snakeCells[(y - 1) * SNAKE_COLS + x] = addRect(snakePage, 38 + (x - 1) * 14, 40 + (y - 1) * 14, 13, 13, Color3.fromRGB(8, 26, 70), 0, UDim.new(0, 3))
+		end
+	end
+
+	local function addSnakePad(text, x, y, width, height, dx, dy)
+		local button = addButton(snakePage, text, x, y, width, height, {
+			maxTextSize = 18,
+			corner = UDim.new(0, 6),
+		})
+		button.Activated:Connect(function()
+			snakeInput(dx, dy)
+		end)
+	end
+
+	addSnakePad("UP", 95, 254, 68, 22, 0, -1)
+	addSnakePad("LEFT", 27, 278, 68, 22, -1, 0)
+	addSnakePad("DOWN", 95, 278, 68, 22, 0, 1)
+	addSnakePad("RIGHT", 163, 278, 68, 22, 1, 0)
+	local snakeStartButton = addButton(snakePage, "START", 69, 304, 120, 22, {
+		maxTextSize = 16,
+		corner = UDim.new(0, 6),
+	})
+	snakeStartButton.Activated:Connect(snakeStartGame)
+	local snakeStatusLabel = addText(snakePage, "", 0, 330, 258, 16, dimText, Enum.Font.Code, Enum.TextXAlignment.Center)
+
+	-- Tap Challenge page.
+	local tapPage = makePage()
+	addHeader(tapPage, "TAP CHALLENGE", function()
+		setPage("games")
+	end)
+	local tapTimeLabel = addText(tapPage, "TIME 15", 22, 38, 100, 20, cyanText, Enum.Font.Code)
+	local tapScoreLabel = addText(tapPage, "SCORE 0", 136, 38, 100, 20, cyanText, Enum.Font.Code, Enum.TextXAlignment.Right)
+	local tapArea = addRect(tapPage, 24, 64, 210, 196, Color3.fromRGB(6, 22, 62), 0, UDim.new(0, 8))
+	local areaStroke = Instance.new("UIStroke")
+	areaStroke.Color = Color3.fromRGB(0, 120, 200)
+	areaStroke.Thickness = 2
+	areaStroke.Parent = tapArea
+	local tapTarget = addButton(tapArea, "TAP", 0, 0, TAP_TARGET_SIZE, TAP_TARGET_SIZE, {
+		maxTextSize = 13,
+		color = Color3.fromRGB(255, 190, 80),
+		textColor = Color3.fromRGB(32, 20, 0),
+		strokeColor = Color3.fromRGB(255, 235, 170),
+		corner = UDim.new(1, 0),
+	})
+	tapTarget.Activated:Connect(tapTargetTap)
+	local tapStartButton = addButton(tapPage, "START", 69, 268, 120, 28, { maxTextSize = 20 })
+	tapStartButton.Activated:Connect(tapStartGame)
+	local tapBestLabel = addText(tapPage, "BEST 0", 0, 304, 258, 14, dimText, Enum.Font.Code, Enum.TextXAlignment.Center)
+	addText(tapPage, "TAP THE ORANGE CIRCLE", 0, 324, 258, 14, dimText, Enum.Font.Code, Enum.TextXAlignment.Center)
+
+	-- Stats page.
+	local statsPage = makePage()
+	addHeader(statsPage, "STATS", function()
+		setPage("home")
+	end)
+	addText(statsPage, "BEST TAP SCORE", 24, 60, 150, 20, dimText, Enum.Font.Code)
+	local statsTapValue = addText(statsPage, "0", 170, 54, 64, 30, cyanText, Enum.Font.SourceSansBold, Enum.TextXAlignment.Right)
+	addRect(statsPage, 24, 94, 210, 1, Color3.fromRGB(0, 120, 200), 0)
+	addText(statsPage, "BEST SNAKE SCORE", 24, 110, 160, 20, dimText, Enum.Font.Code)
+	local statsSnakeValue = addText(statsPage, "0", 170, 104, 64, 30, cyanText, Enum.Font.SourceSansBold, Enum.TextXAlignment.Right)
+	addRect(statsPage, 24, 144, 210, 1, Color3.fromRGB(0, 120, 200), 0)
+	addText(statsPage, "DEVICE", 24, 160, 120, 20, dimText, Enum.Font.Code)
+	addText(statsPage, "ISRAVAPE", 130, 154, 104, 30, cyanText, Enum.Font.SourceSansBold, Enum.TextXAlignment.Right)
+
+	-- About page.
+	local aboutPage = makePage()
+	addHeader(aboutPage, "ABOUT", function()
+		setPage("home")
+	end)
+	addVapeArt(aboutPage, 10, 44)
+	addText(aboutPage, "ISRAVAPE", 0, 218, 258, 32, Color3.fromRGB(170, 235, 255), Enum.Font.SourceSansBold, Enum.TextXAlignment.Center, Color3.fromRGB(0, 140, 255))
+	addRect(aboutPage, 30, 274, 80, 2, cyanLine, 0)
+	addRect(aboutPage, 148, 274, 80, 2, cyanLine, 0)
+	addStar(aboutPage, 129, 275, 10, 3, Color3.fromRGB(120, 220, 255))
+	addText(aboutPage, "Made in Tel Aviv", 118, 296, 128, 14, Color3.fromRGB(150, 210, 255), Enum.Font.SourceSans, Enum.TextXAlignment.Right)
+
+	local function refreshTtt()
+		for i = 1, 9 do
+			local cell = tttButtons[i]
+			local value = app.ttt.cells[i]
+			if value == 1 then
+				cell.Text = "X"
+				cell.TextColor3 = Color3.fromRGB(150, 235, 255)
+			elseif value == 2 then
+				cell.Text = "O"
+				cell.TextColor3 = Color3.fromRGB(255, 210, 120)
+			else
+				cell.Text = ""
+			end
+		end
+
+		local result = app.ttt.result
+		if result == "win" then
+			tttStatus.Text = "YOU WIN!"
+			tttStatus.TextColor3 = Color3.fromRGB(150, 255, 190)
+		elseif result == "lose" then
+			tttStatus.Text = "CPU WINS!"
+			tttStatus.TextColor3 = Color3.fromRGB(255, 160, 150)
+		elseif result == "draw" then
+			tttStatus.Text = "DRAW!"
+			tttStatus.TextColor3 = Color3.fromRGB(255, 225, 120)
+		else
+			tttStatus.Text = "YOUR TURN (X)"
+			tttStatus.TextColor3 = cyanText
+		end
+	end
+
+	local function refreshSnake()
+		local snake = app.snake
+		local marks = {}
+		for index, seg in ipairs(snake.body) do
+			marks[(seg.y - 1) * SNAKE_COLS + seg.x] = index == 1 and 2 or 1
+		end
+		local appleIndex = nil
+		if snake.apple then
+			appleIndex = (snake.apple.y - 1) * SNAKE_COLS + snake.apple.x
+		end
+
+		for index = 1, SNAKE_COLS * SNAKE_ROWS do
+			local cell = snakeCells[index]
+			if marks[index] == 2 then
+				cell.BackgroundColor3 = Color3.fromRGB(200, 250, 255)
+			elseif marks[index] == 1 then
+				cell.BackgroundColor3 = Color3.fromRGB(60, 210, 255)
+			elseif index == appleIndex then
+				cell.BackgroundColor3 = Color3.fromRGB(255, 190, 100)
+			else
+				cell.BackgroundColor3 = Color3.fromRGB(8, 26, 70)
+			end
+		end
+
+		snakeScoreLabel.Text = "SCORE " .. snake.score
+		if snake.status == "over" then
+			snakeStatusLabel.Text = "GAME OVER - TAP START"
+			snakeStatusLabel.TextColor3 = Color3.fromRGB(255, 170, 150)
+			snakeStartButton.Text = "START"
+		elseif snake.status == "playing" then
+			snakeStatusLabel.Text = "EAT THE FRUIT"
+			snakeStatusLabel.TextColor3 = dimText
+			snakeStartButton.Text = "RESTART"
+		else
+			snakeStatusLabel.Text = "TAP START"
+			snakeStatusLabel.TextColor3 = dimText
+			snakeStartButton.Text = "START"
+		end
+	end
+
+	local function refreshTap()
+		local tap = app.tap
+		tapScoreLabel.Text = "SCORE " .. tap.score
+		tapTimeLabel.Text = "TIME " .. math.ceil(tap.timeLeft)
+		tapBestLabel.Text = "BEST " .. tap.best
+		tapStartButton.Text = tap.playing and "RESTART" or "START"
+		tapTarget.Visible = tap.playing
+		tapTarget.Position = UDim2.fromOffset(tap.x, tap.y)
+	end
+
+	local view = {
+		refresh = function()
+			local page = app.page
+			home.Visible = page == "home"
+			gamesPage.Visible = page == "games"
+			tttPage.Visible = page == "ttt"
+			snakePage.Visible = page == "snake"
+			tapPage.Visible = page == "tap"
+			statsPage.Visible = page == "stats"
+			aboutPage.Visible = page == "about"
+
+			musicTile.Text = app.musicOn and "MUSIC: ON" or "MUSIC: OFF"
+			musicTile.TextColor3 = app.musicOn and cyanText or Color3.fromRGB(130, 150, 180)
+
+			statsTapValue.Text = tostring(app.tap.best)
+			statsSnakeValue.Text = tostring(app.snake.best)
+
+			refreshTtt()
+			refreshSnake()
+			refreshTap()
+		end,
+	}
+
+	table.insert(app.screens, view)
+	view.refresh()
+end
+
+refreshScreens = function()
+	for _, view in ipairs(app.screens) do
+		view.refresh()
+	end
+end
+
+setPage = function(pageName)
+	if app.page == pageName then
+		return
+	end
+
+	if app.page == "snake" then
+		snakeStop()
+	elseif app.page == "tap" then
+		tapStop()
+	end
+
+	app.page = pageName
+	if pageName == "snake" then
+		snakeReset()
+	elseif pageName == "tap" then
+		tapReset()
+	elseif pageName == "ttt" and app.ttt.result ~= "" then
+		tttResetBoard()
+	end
+
+	refreshScreens()
+end
+
+toggleMusic = function()
+	app.musicOn = not app.musicOn
+	if app.musicOn then
+		if app.equipped then
+			startMusicSound()
+		end
+	else
+		stopMusicSound()
+	end
+	refreshScreens()
 end
 
 local function buildVape()
 	local tool = Instance.new("Tool")
 	tool.Name = "ISRAVAPE"
-	tool.ToolTip = "Hold left mouse button to vape and move faster."
+	tool.ToolTip = "Tap the screen for games. Hold left mouse button to vape."
 	tool.RequiresHandle = true
 	tool.CanBeDropped = false
 	tool.GripPos = Vector3.new(0, 0, 0)
@@ -344,7 +1034,6 @@ local function buildVape()
 	local mouthBlack = Color3.fromRGB(14, 16, 22)
 	local steel = Color3.fromRGB(176, 182, 192)
 	local glassTint = Color3.fromRGB(190, 232, 255)
-	local liquid = Color3.fromRGB(70, 185, 245)
 	local bubble = Color3.fromRGB(215, 245, 255)
 	local vertical = CFrame.Angles(0, 0, math.rad(90))
 	local cylinder = Enum.PartType.Cylinder
@@ -418,6 +1107,8 @@ local function buildVape()
 		bezelBlack,
 		smooth
 	)
+	-- The screen part must be queryable so the buttons receive clicks and taps.
+	bezel.CanQuery = true
 	addScreen(bezel, Enum.NormalId.Front)
 	addScreen(bezel, Enum.NormalId.Back)
 
@@ -537,231 +1228,6 @@ local state = {
 	exhaleHolder = nil,
 }
 
-local boost = {
-	active = false,
-	fading = false,
-	fadeStartTime = nil,
-	startTime = nil,
-	humanoid = nil,
-	originalWalkSpeed = nil,
-	boostedWalkSpeed = nil,
-	expectedWalkSpeed = nil,
-	highlight = nil,
-	generation = 0,
-	connection = nil,
-	liveConnection = nil,
-	tint = nil,
-	extraInstances = {},
-	originalFov = nil,
-	expectedFov = nil,
-	fadeStartFov = nil,
-	fadeStartFill = nil,
-	fadeStartOutline = nil,
-	originalJumpPower = nil,
-	boostedJumpPower = nil,
-	expectedJumpPower = nil,
-	originalJumpHeight = nil,
-	boostedJumpHeight = nil,
-	expectedJumpHeight = nil,
-	doubleJumpUsed = false,
-	cooldownEndsAt = 0,
-	trail = nil,
-	aura = nil,
-	slowFallForce = nil,
-	slowFallBaseY = nil,
-}
-
-local combo = {
-	step = 0,
-	expiresAt = 0,
-	messageToken = 0,
-	gui = nil,
-	label = nil,
-}
-
-local function addBoostHolder(character, basePart, offset)
-	local holder = Instance.new("Part")
-	holder.Name = "VapeBoostHolder"
-	holder.Size = Vector3.new(0.05, 0.05, 0.05)
-	holder.Transparency = 1
-	holder.Anchored = false
-	holder.CanCollide = false
-	holder.CanTouch = false
-	holder.CanQuery = false
-	holder.CastShadow = false
-	holder.Massless = true
-	holder.CFrame = basePart.CFrame * CFrame.new(offset)
-	holder.Parent = character
-
-	local weld = Instance.new("WeldConstraint")
-	weld.Part0 = basePart
-	weld.Part1 = holder
-	weld.Parent = holder
-
-	local attachment = Instance.new("Attachment")
-	attachment.Parent = holder
-
-	table.insert(boost.extraInstances, holder)
-	return attachment
-end
-
-local TRAIL_TRANSPARENCY = NumberSequence.new({
-	NumberSequenceKeypoint.new(0, 0.2),
-	NumberSequenceKeypoint.new(1, 1),
-})
-
--- Aura particle transparency. fade 0 is the strong aura, fade 1 is invisible.
-local function makeAuraTransparency(fade)
-	local function mix(base)
-		return base + (1 - base) * fade
-	end
-
-	return NumberSequence.new({
-		NumberSequenceKeypoint.new(0, mix(AURA_ALPHA_START)),
-		NumberSequenceKeypoint.new(0.5, mix(AURA_ALPHA_MID)),
-		NumberSequenceKeypoint.new(1, 1),
-	})
-end
-
-local TINT_COLOR = Color3.fromRGB(120, 225, 255)
-local NO_TINT_COLOR = Color3.new(1, 1, 1)
-
--- Screen tint color. strength 0 is no tint (white), strength 1 is the full cyan tint.
-local function makeTintColor(strength)
-	return NO_TINT_COLOR:Lerp(TINT_COLOR, math.clamp(strength, 0, 1))
-end
-
-local function createBoostExtras(character)
-	-- Light cyan screen tint. It starts with no color and fades in.
-	local tint = Instance.new("ColorCorrectionEffect")
-	tint.Name = "VapeBoostTint"
-	tint.Brightness = 0
-	tint.Contrast = 0
-	tint.Saturation = 0
-	tint.TintColor = makeTintColor(0)
-	tint.Parent = Lighting
-	boost.tint = tint
-	table.insert(boost.extraInstances, tint)
-
-	local root = character:FindFirstChild("HumanoidRootPart")
-	if not root then
-		return
-	end
-
-	-- Cyan speed trail between the top and the bottom of the body.
-	local trailTop = addBoostHolder(character, root, Vector3.new(0, 1.3, 0))
-	local trailBottom = addBoostHolder(character, root, Vector3.new(0, -1.3, 0))
-	local trail = Instance.new("Trail")
-	trail.Name = "VapeSpeedTrail"
-	trail.Attachment0 = trailTop
-	trail.Attachment1 = trailBottom
-	trail.Color = ColorSequence.new({
-		ColorSequenceKeypoint.new(0, Color3.fromRGB(0, 215, 255)),
-		ColorSequenceKeypoint.new(0.5, Color3.fromRGB(120, 240, 255)),
-		ColorSequenceKeypoint.new(1, Color3.fromRGB(210, 250, 255)),
-	})
-	trail.Transparency = TRAIL_TRANSPARENCY
-	trail.Lifetime = 0.35
-	trail.MinLength = 0
-	trail.FaceCamera = true
-	trail.LightEmission = 0.6
-	trail.Parent = trailTop.Parent
-	boost.trail = trail
-	table.insert(boost.extraInstances, trail)
-
-	-- Soft cyan aura around the body.
-	local auraAttachment = addBoostHolder(character, root, Vector3.new(0, 0.4, 0))
-	local aura = Instance.new("ParticleEmitter")
-	aura.Name = "VapeBodyAura"
-	aura.Texture = "rbxasset://textures/particles/smoke_main.dds"
-	aura.Color = ColorSequence.new(Color3.fromRGB(80, 225, 255), Color3.fromRGB(200, 250, 255))
-	aura.Transparency = makeAuraTransparency(0)
-	aura.Size = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.25),
-		NumberSequenceKeypoint.new(0.5, 0.6),
-		NumberSequenceKeypoint.new(1, 0.9),
-	})
-	aura.Lifetime = NumberRange.new(0.45, AURA_MAX_LIFETIME)
-	aura.Rate = AURA_RATE
-	aura.Speed = NumberRange.new(0.3, 1.1)
-	aura.SpreadAngle = Vector2.new(180, 180)
-	aura.Acceleration = Vector3.new(0, 0.6, 0)
-	aura.LightEmission = 0.35
-	aura.LightInfluence = 0.5
-	aura.Rotation = NumberRange.new(0, 360)
-	aura.RotSpeed = NumberRange.new(-60, 60)
-	aura.Enabled = true
-	aura.Parent = auraAttachment
-	boost.aura = aura
-	table.insert(boost.extraInstances, aura)
-
-	-- Slow fall: an upward force cancels part of gravity on your character.
-	if workspace.Gravity > 0 then
-		local forceAttachment = Instance.new("Attachment")
-		forceAttachment.Name = "VapeSlowFallAttachment"
-		forceAttachment.Parent = root
-		local force = Instance.new("VectorForce")
-		force.Name = "VapeSlowFallForce"
-		force.Attachment0 = forceAttachment
-		force.RelativeTo = Enum.ActuatorRelativeTo.World
-		force.ApplyAtCenterOfMass = true
-		force.Force = Vector3.new(0, root.AssemblyMass * workspace.Gravity * SLOW_FALL_FACTOR, 0)
-		force.Parent = root
-		boost.slowFallForce = force
-		boost.slowFallBaseY = force.Force.Y
-		table.insert(boost.extraInstances, force)
-		table.insert(boost.extraInstances, forceAttachment)
-	end
-end
-
-local function destroyBoostExtras()
-	for _, instance in ipairs(boost.extraInstances) do
-		if instance and instance.Parent then
-			instance:Destroy()
-		end
-	end
-	table.clear(boost.extraInstances)
-	boost.tint = nil
-	boost.trail = nil
-	boost.aura = nil
-	boost.slowFallForce = nil
-	boost.slowFallBaseY = nil
-end
-
-local function tryDoubleJump()
-	if not boost.active then
-		return
-	end
-
-	local humanoid = boost.humanoid
-	local character = humanoid and humanoid.Parent
-	local root = character and character:FindFirstChild("HumanoidRootPart")
-	if not humanoid or not root or humanoid.Health <= 0 then
-		return
-	end
-
-	-- Only in the air, and only one extra jump per boost.
-	if humanoid.FloorMaterial ~= Enum.Material.Air or boost.doubleJumpUsed then
-		return
-	end
-
-	boost.doubleJumpUsed = true
-
-	local jumpVelocity
-	if humanoid.UseJumpPower then
-		jumpVelocity = humanoid.JumpPower
-	else
-		jumpVelocity = math.sqrt(2 * math.max(workspace.Gravity, 1) * math.max(humanoid.JumpHeight, 1))
-	end
-	jumpVelocity = math.clamp(jumpVelocity, 40, 130)
-
-	local velocity = root.AssemblyLinearVelocity
-	root.AssemblyLinearVelocity = Vector3.new(velocity.X, jumpVelocity, velocity.Z)
-	humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
-end
-
-local inputConnection = UserInputService.JumpRequest:Connect(tryDoubleJump)
-
 local function mouthOffset(head)
 	return Vector3.new(0, -head.Size.Y * 0.26, -(head.Size.Z * 0.5 + 0.06))
 end
@@ -790,150 +1256,6 @@ local function playSound(parent, soundId, volume, playbackSpeed)
 	return sound
 end
 
--- Music that plays in a loop while the tool is equipped.
-local equipMusic = nil
-
-local function stopEquipMusic()
-	if equipMusic then
-		equipMusic:Stop()
-		equipMusic:Destroy()
-		equipMusic = nil
-	end
-end
-
-local function startEquipMusic(tool)
-	stopEquipMusic()
-
-	local sound = Instance.new("Sound")
-	sound.Name = "VapeMusic"
-	sound.SoundId = SOUNDS.havaNagila
-	sound.Volume = 0.5
-	sound.Looped = true
-	sound.Parent = tool
-	sound:Play()
-
-	equipMusic = sound
-end
-
-local TRICK_NAMES = {
-	ring = "SMOKE RING",
-	ghost = "GHOST INHALE",
-	french = "FRENCH INHALE",
-}
-
-local TRICK_COLORS = {
-	ring = Color3.fromRGB(190, 240, 255),
-	ghost = Color3.fromRGB(205, 255, 230),
-	french = Color3.fromRGB(225, 210, 255),
-}
-
-local COMBO_ORDER = { "ring", "ghost", "french" }
-local COMBO_COLOR = Color3.fromRGB(255, 225, 120)
-
-local function getTrick(holdTime)
-	if holdTime < TRICK_RING_MAX_HOLD then
-		return "ring"
-	elseif holdTime < TRICK_GHOST_MAX_HOLD then
-		return "ghost"
-	end
-	return "french"
-end
-
-local function getComboLabel()
-	if combo.gui and combo.gui.Parent and combo.label and combo.label.Parent then
-		return combo.label
-	end
-
-	local playerGui = player:FindFirstChildOfClass("PlayerGui")
-	if not playerGui then
-		return nil
-	end
-
-	local gui = Instance.new("ScreenGui")
-	gui.Name = "VapeComboGui"
-	gui.ResetOnSpawn = false
-	gui.IgnoreGuiInset = true
-	gui.DisplayOrder = 10
-	gui.Parent = playerGui
-
-	local label = Instance.new("TextLabel")
-	label.Name = "ComboLabel"
-	label.BackgroundTransparency = 1
-	label.AnchorPoint = Vector2.new(0.5, 0.5)
-	label.Position = UDim2.fromScale(0.5, 0.8)
-	label.Size = UDim2.fromOffset(700, 48)
-	label.Font = Enum.Font.GothamBold
-	label.Text = ""
-	label.TextSize = 28
-	label.TextColor3 = COMBO_COLOR
-	label.TextStrokeColor3 = Color3.fromRGB(4, 12, 40)
-	label.TextStrokeTransparency = 0.25
-	label.Visible = false
-	label.Parent = gui
-
-	combo.gui = gui
-	combo.label = label
-	return label
-end
-
-local function showComboText(text, color, duration)
-	local label = getComboLabel()
-	if not label then
-		return
-	end
-
-	combo.messageToken += 1
-	local token = combo.messageToken
-	label.Text = text
-	label.TextColor3 = color or COMBO_COLOR
-	label.Visible = true
-
-	task.delay(duration or COMBO_MESSAGE_TIME, function()
-		if token == combo.messageToken and combo.label then
-			combo.label.Visible = false
-		end
-	end)
-end
-
-local function resetCombo()
-	combo.step = 0
-	combo.expiresAt = 0
-	combo.messageToken += 1
-	if combo.label then
-		combo.label.Visible = false
-	end
-end
-
--- Returns true when the combo is complete, and the new combo step.
-local function registerTrick(trick)
-	local now = os.clock()
-	if combo.step > 0 and now > combo.expiresAt then
-		combo.step = 0
-	end
-
-	if COMBO_ORDER[combo.step + 1] == trick then
-		combo.step += 1
-		if combo.step >= #COMBO_ORDER then
-			combo.step = 0
-			combo.expiresAt = 0
-			return true, #COMBO_ORDER
-		end
-		combo.expiresAt = now + COMBO_WINDOW
-		return false, combo.step
-	end
-
-	-- A smoke ring always starts a new combo. A wrong trick breaks it.
-	if trick == COMBO_ORDER[1] then
-		combo.step = 1
-		combo.expiresAt = now + COMBO_WINDOW
-		return false, 1
-	end
-
-	combo.step = 0
-	combo.expiresAt = 0
-	return false, 0
-end
-
 local exhaleGeneration = 0
 
 local function stopExhale()
@@ -944,11 +1266,11 @@ local function stopExhale()
 	end
 end
 
-local function makeExhaleVapor(parent, sizeScale, color)
+local function makeExhaleVapor(parent, sizeScale)
 	local vapor = Instance.new("ParticleEmitter")
 	vapor.Name = "ExhaleVapor"
 	vapor.Texture = "rbxasset://textures/particles/smoke_main.dds"
-	vapor.Color = ColorSequence.new(color or Color3.fromRGB(215, 245, 255))
+	vapor.Color = ColorSequence.new(Color3.fromRGB(215, 245, 255))
 	vapor.Transparency = NumberSequence.new({
 		NumberSequenceKeypoint.new(0, 0.4),
 		NumberSequenceKeypoint.new(0.4, 0.65),
@@ -974,78 +1296,7 @@ local function makeExhaleVapor(parent, sizeScale, color)
 	return vapor
 end
 
-local function playComboBurst(character)
-	local root = character and character:FindFirstChild("HumanoidRootPart")
-	if not root then
-		return
-	end
-
-	local holder = Instance.new("Part")
-	holder.Name = "VapeComboBurst"
-	holder.Size = Vector3.new(0.05, 0.05, 0.05)
-	holder.Transparency = 1
-	holder.Anchored = false
-	holder.CanCollide = false
-	holder.CanTouch = false
-	holder.CanQuery = false
-	holder.Massless = true
-	holder.CFrame = root.CFrame
-	holder.Parent = workspace
-
-	local weld = Instance.new("WeldConstraint")
-	weld.Part0 = root
-	weld.Part1 = holder
-	weld.Parent = holder
-
-	for i = 1, 14 do
-		local angle = (i - 1) / 14 * math.pi * 2
-		local outX = math.cos(angle)
-		local outZ = math.sin(angle)
-		local startPos = Vector3.new(outX * 1.1, 0.2, outZ * 1.1)
-		local endPos = Vector3.new(outX * 2.4, 0.5, outZ * 2.4)
-
-		local attachment = Instance.new("Attachment")
-		attachment.Name = "ComboBurstAttachment"
-		attachment.CFrame = CFrame.lookAt(startPos, endPos)
-		attachment.Parent = holder
-
-		local vapor = Instance.new("ParticleEmitter")
-		vapor.Name = "ComboBurstVapor"
-		vapor.Texture = "rbxasset://textures/particles/smoke_main.dds"
-		vapor.Color = ColorSequence.new({
-			ColorSequenceKeypoint.new(0, Color3.fromRGB(150, 245, 255)),
-			ColorSequenceKeypoint.new(0.6, Color3.fromRGB(255, 225, 120)),
-			ColorSequenceKeypoint.new(1, Color3.fromRGB(150, 245, 255)),
-		})
-		vapor.Transparency = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 0.2),
-			NumberSequenceKeypoint.new(0.6, 0.55),
-			NumberSequenceKeypoint.new(1, 1),
-		})
-		vapor.Size = NumberSequence.new(0.35, 0.9)
-		vapor.Lifetime = NumberRange.new(0.5, 0.9)
-		vapor.Speed = NumberRange.new(5, 7)
-		vapor.SpreadAngle = Vector2.new(8, 8)
-		vapor.Acceleration = Vector3.new(0, 0.6, 0)
-		vapor.EmissionDirection = Enum.NormalId.Front
-		vapor.Rotation = NumberRange.new(0, 360)
-		vapor.RotSpeed = NumberRange.new(-40, 40)
-		vapor.LightEmission = 0.2
-		vapor.LightInfluence = 0.85
-		vapor.Rate = 0
-		vapor.Enabled = true
-		vapor.Parent = attachment
-		vapor:Emit(3)
-	end
-
-	task.delay(1.5, function()
-		if holder.Parent then
-			holder:Destroy()
-		end
-	end)
-end
-
-local function startExhale(head, holdTime, trick)
+local function startExhale(head, holdTime)
 	stopExhale()
 	local myGeneration = exhaleGeneration
 	local duration = EXHALE_TIME + math.min(holdTime * EXHALE_BONUS_PER_SECOND, EXHALE_MAX_BONUS)
@@ -1072,498 +1323,30 @@ local function startExhale(head, holdTime, trick)
 	headWeld.Part1 = holder
 	headWeld.Parent = holder
 
-	local mouth = mouthOffset(head)
-	local emitters = {}
-	local activeTime = duration
+	local attachment = Instance.new("Attachment")
+	attachment.Name = "ExhaleAttachment"
+	attachment.Position = mouthOffset(head)
+	attachment.Parent = holder
 
-	if trick == "ring" then
-		-- Smoke ring: small puffs around a circle, all blowing forward.
-		activeTime = RING_TIME
-		for i = 1, RING_POINTS do
-			local angle = (i - 1) / RING_POINTS * math.pi * 2
-			local outX = math.cos(angle)
-			local outY = math.sin(angle)
-			local point = mouth + Vector3.new(outX * RING_RADIUS, outY * RING_RADIUS, 0)
-			local dir = Vector3.new(outX * 0.23, outY * 0.23, -1).Unit
-
-			local pointAttachment = Instance.new("Attachment")
-			pointAttachment.Name = "SmokeRingAttachment"
-			pointAttachment.CFrame = CFrame.lookAt(point, point + dir)
-			pointAttachment.Parent = holder
-
-			local vapor = makeExhaleVapor(pointAttachment, 0.8, TRICK_COLORS.ring)
-			vapor.Rate = 15
-			vapor.Lifetime = NumberRange.new(0.55, 0.8)
-			vapor.Speed = NumberRange.new(8.5, 10.5)
-			vapor.SpreadAngle = Vector2.new(3, 3)
-			vapor.Acceleration = Vector3.new(0, 0.2, 0)
-			vapor.Size = NumberSequence.new({
-				NumberSequenceKeypoint.new(0, 0.24 * sizeScale),
-				NumberSequenceKeypoint.new(0.5, 0.36 * sizeScale),
-				NumberSequenceKeypoint.new(1, 0.55 * sizeScale),
-			})
-			vapor.Transparency = NumberSequence.new({
-				NumberSequenceKeypoint.new(0, 0.2),
-				NumberSequenceKeypoint.new(0.55, 0.5),
-				NumberSequenceKeypoint.new(1, 1),
-			})
-			table.insert(emitters, vapor)
-		end
-	elseif trick == "ghost" then
-		-- Ghost inhale: a puff goes forward, then a cloud in front falls back in.
-		activeTime = GHOST_FORWARD_TIME + GHOST_BACK_TIME
-
-		local outAttachment = Instance.new("Attachment")
-		outAttachment.Name = "GhostOutAttachment"
-		outAttachment.Position = mouth
-		outAttachment.Parent = holder
-		local outVapor = makeExhaleVapor(outAttachment, sizeScale, TRICK_COLORS.ghost)
-		outVapor.Rate = 42
-		outVapor.Lifetime = NumberRange.new(0.3, 0.45)
-		outVapor.Speed = NumberRange.new(5.5, 7)
-		outVapor.SpreadAngle = Vector2.new(8, 8)
-		outVapor.Acceleration = Vector3.new(0, 0, 0)
-		outVapor:Emit(9)
-		table.insert(emitters, outVapor)
-
-		local backPos = mouth + Vector3.new(0, 0.1, -GHOST_DISTANCE)
-		local backAttachment = Instance.new("Attachment")
-		backAttachment.Name = "GhostInAttachment"
-		backAttachment.CFrame = CFrame.lookAt(backPos, backPos + Vector3.new(0, 0, 1))
-		backAttachment.Parent = holder
-		local inVapor = makeExhaleVapor(backAttachment, sizeScale, TRICK_COLORS.ghost)
-		inVapor.Rate = 55
-		inVapor.Lifetime = NumberRange.new(0.28, 0.38)
-		inVapor.Speed = NumberRange.new(11, 13)
-		inVapor.SpreadAngle = Vector2.new(4, 4)
-		inVapor.Acceleration = Vector3.new(0, 0, 0)
-		inVapor.Size = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 0.5 * sizeScale),
-			NumberSequenceKeypoint.new(1, 0.15 * sizeScale),
-		})
-		inVapor.Enabled = false
-		table.insert(emitters, inVapor)
-
-		task.delay(GHOST_FORWARD_TIME, function()
-			if myGeneration ~= exhaleGeneration then
-				return
-			end
-			if outVapor.Parent then
-				outVapor.Enabled = false
-			end
-			if inVapor.Parent then
-				inVapor.Enabled = true
-				inVapor:Emit(14)
-			end
-			if head.Parent then
-				playSound(head, SOUNDS.inhale, 0.35, 0.85)
-			end
-		end)
-	elseif trick == "french" then
-		-- French inhale: a thin stream that goes out and curves up.
-		activeTime = FRENCH_TIME
-		local mouthAttachment = Instance.new("Attachment")
-		mouthAttachment.Name = "FrenchAttachment"
-		mouthAttachment.Position = mouth
-		mouthAttachment.Parent = holder
-		local vapor = makeExhaleVapor(mouthAttachment, sizeScale * 0.85, TRICK_COLORS.french)
-		vapor.Rate = 30
-		vapor.Lifetime = NumberRange.new(0.8, 1.2)
-		vapor.Speed = NumberRange.new(3.0, 4.2)
-		vapor.SpreadAngle = Vector2.new(7, 7)
-		vapor.Acceleration = Vector3.new(0, 7.5, 0)
-		vapor:Emit(4)
-		table.insert(emitters, vapor)
-	else
-		-- Normal exhale: one cloud from the mouth.
-		local attachment = Instance.new("Attachment")
-		attachment.Name = "ExhaleAttachment"
-		attachment.Position = mouth
-		attachment.Parent = holder
-		local vapor = makeExhaleVapor(attachment, sizeScale)
-		vapor.Rate = 10 + 24 * pull
-		vapor:Emit(math.floor(2 + 9 * pull))
-		table.insert(emitters, vapor)
-	end
+	local vapor = makeExhaleVapor(attachment, sizeScale)
+	vapor.Rate = 10 + 24 * pull
+	vapor:Emit(math.floor(2 + 9 * pull))
 
 	state.exhaleHolder = holder
 
 	-- Stop making new smoke. Smoke that is already out fades away on its own.
-	task.delay(activeTime, function()
-		if myGeneration == exhaleGeneration then
-			for _, emitter in ipairs(emitters) do
-				if emitter.Parent then
-					emitter.Enabled = false
-				end
-			end
+	task.delay(duration, function()
+		if myGeneration == exhaleGeneration and vapor.Parent then
+			vapor.Enabled = false
 		end
 	end)
 
-	-- Remove the emitter only after the last smoke has faded.
-	task.delay(activeTime + SMOKE_FADE_TIME, function()
+	-- Remove the holder only after the last smoke has faded.
+	task.delay(duration + SMOKE_FADE_TIME, function()
 		if myGeneration == exhaleGeneration then
 			stopExhale()
 		end
 	end)
-end
-
-local HIGHLIGHT_FILL_TRANSPARENCY = 0.82
-local HIGHLIGHT_OUTLINE_TRANSPARENCY = 0.15
-
-local function finishBoost(applyCooldown)
-	boost.generation += 1
-
-	if boost.connection then
-		boost.connection:Disconnect()
-		boost.connection = nil
-	end
-
-	if boost.liveConnection then
-		boost.liveConnection:Disconnect()
-		boost.liveConnection = nil
-	end
-
-	local humanoid = boost.humanoid
-	if humanoid and humanoid.Parent then
-		-- Restore only if nothing else changed a value while the boost was active.
-		if boost.originalWalkSpeed and boost.expectedWalkSpeed and math.abs(humanoid.WalkSpeed - boost.expectedWalkSpeed) < 0.01 then
-			humanoid.WalkSpeed = boost.originalWalkSpeed
-		end
-		if boost.originalJumpPower and boost.expectedJumpPower and math.abs(humanoid.JumpPower - boost.expectedJumpPower) < 0.01 then
-			humanoid.JumpPower = boost.originalJumpPower
-		end
-		if boost.originalJumpHeight and boost.expectedJumpHeight and math.abs(humanoid.JumpHeight - boost.expectedJumpHeight) < 0.01 then
-			humanoid.JumpHeight = boost.originalJumpHeight
-		end
-	end
-
-	local camera = workspace.CurrentCamera
-	if camera and boost.originalFov and boost.expectedFov and math.abs(camera.FieldOfView - boost.expectedFov) < 0.05 then
-		camera.FieldOfView = boost.originalFov
-	end
-
-	if boost.highlight then
-		boost.highlight:Destroy()
-		boost.highlight = nil
-	end
-
-	destroyBoostExtras()
-
-	if boost.active and applyCooldown then
-		boost.cooldownEndsAt = os.clock() + BOOST_COOLDOWN
-	end
-
-	boost.active = false
-	boost.fading = false
-	boost.fadeStartTime = nil
-	boost.startTime = nil
-	boost.humanoid = nil
-	boost.originalWalkSpeed = nil
-	boost.boostedWalkSpeed = nil
-	boost.expectedWalkSpeed = nil
-	boost.originalFov = nil
-	boost.expectedFov = nil
-	boost.fadeStartFov = nil
-	boost.fadeStartFill = nil
-	boost.fadeStartOutline = nil
-			boost.originalJumpPower = nil
-		boost.boostedJumpPower = nil
-		boost.expectedJumpPower = nil
-		boost.originalJumpHeight = nil
-		boost.boostedJumpHeight = nil
-		boost.expectedJumpHeight = nil
-		boost.doubleJumpUsed = false
-	end
-
-local function beginBoostFade()
-	if not boost.active or boost.fading then
-		return
-	end
-
-	if boost.connection then
-		boost.connection:Disconnect()
-		boost.connection = nil
-	end
-
-	if boost.liveConnection then
-		boost.liveConnection:Disconnect()
-		boost.liveConnection = nil
-	end
-
-	local humanoid = boost.humanoid
-	if not humanoid or not humanoid.Parent or humanoid.Health <= 0 then
-		finishBoost()
-		return
-	end
-
-	boost.generation += 1
-	boost.fading = true
-	boost.fadeStartTime = os.clock()
-
-	local camera = workspace.CurrentCamera
-	boost.fadeStartFov = camera and camera.FieldOfView or nil
-	if boost.highlight then
-		boost.fadeStartFill = boost.highlight.FillTransparency
-		boost.fadeStartOutline = boost.highlight.OutlineTransparency
-	end
-
-	boost.connection = RunService.RenderStepped:Connect(function()
-		if not boost.active or not boost.fading then
-			return
-		end
-
-		local currentHumanoid = boost.humanoid
-		if not currentHumanoid or not currentHumanoid.Parent or currentHumanoid.Health <= 0 then
-			finishBoost()
-			return
-		end
-
-		local alpha = math.clamp((os.clock() - boost.fadeStartTime) / BOOST_FADE_TIME, 0, 1)
-		local speed = boost.boostedWalkSpeed + (boost.originalWalkSpeed - boost.boostedWalkSpeed) * alpha
-		boost.expectedWalkSpeed = speed
-		currentHumanoid.WalkSpeed = speed
-
-		local highlight = boost.highlight
-		if highlight then
-			local fillStart = boost.fadeStartFill or HIGHLIGHT_FILL_TRANSPARENCY
-			local outlineStart = boost.fadeStartOutline or HIGHLIGHT_OUTLINE_TRANSPARENCY
-			highlight.FillTransparency = fillStart + (1 - fillStart) * alpha
-			highlight.OutlineTransparency = outlineStart + (1 - outlineStart) * alpha
-		end
-
-		local currentCamera = workspace.CurrentCamera
-		if currentCamera and boost.originalFov and boost.fadeStartFov then
-			local fov = boost.originalFov + (boost.fadeStartFov - boost.originalFov) * (1 - alpha)
-			boost.expectedFov = fov
-			currentCamera.FieldOfView = fov
-		end
-
-		local tint = boost.tint
-		if tint then
-			tint.Brightness = TINT_BRIGHTNESS * (1 - alpha)
-			tint.Saturation = TINT_SATURATION * (1 - alpha)
-			tint.TintColor = makeTintColor(1 - alpha)
-		end
-
-		-- Jump boost fades back to the normal jump.
-		if boost.originalJumpPower and boost.boostedJumpPower then
-			local jumpPower = boost.boostedJumpPower + (boost.originalJumpPower - boost.boostedJumpPower) * alpha
-			boost.expectedJumpPower = jumpPower
-			currentHumanoid.JumpPower = jumpPower
-		end
-		if boost.originalJumpHeight and boost.boostedJumpHeight then
-			local jumpHeight = boost.boostedJumpHeight + (boost.originalJumpHeight - boost.boostedJumpHeight) * alpha
-			boost.expectedJumpHeight = jumpHeight
-			currentHumanoid.JumpHeight = jumpHeight
-		end
-
-		-- Speed trail fades out.
-		if boost.trail then
-			boost.trail.Transparency = NumberSequence.new({
-				NumberSequenceKeypoint.new(0, 0.2 + 0.8 * alpha),
-				NumberSequenceKeypoint.new(1, 1),
-			})
-		end
-
-		-- Body aura makes fewer particles and each particle fades out.
-		if boost.aura then
-			boost.aura.Rate = AURA_RATE * (1 - alpha)
-			boost.aura.Transparency = makeAuraTransparency(alpha)
-		end
-
-		-- Slow fall fades back to normal gravity.
-		if boost.slowFallForce and boost.slowFallBaseY then
-			boost.slowFallForce.Force = Vector3.new(0, boost.slowFallBaseY * (1 - alpha), 0)
-		end
-
-		if alpha >= 1 then
-			-- Keep the last aura particles alive for a moment so they fade fully.
-			local aura = boost.aura
-			if aura then
-				aura.Enabled = false
-				local holder = aura.Parent and aura.Parent.Parent
-				boost.aura = nil
-				for i = #boost.extraInstances, 1, -1 do
-					local instance = boost.extraInstances[i]
-					if instance == aura or instance == holder then
-						table.remove(boost.extraInstances, i)
-					end
-				end
-				if holder and holder.Parent then
-					task.delay(AURA_MAX_LIFETIME, function()
-						if holder.Parent then
-							holder:Destroy()
-						end
-					end)
-				end
-			end
-			finishBoost(true)
-		end
-	end)
-end
-
-local function getBoostDuration(holdTime)
-	return BOOST_LINGER_TIME + math.min(holdTime * BOOST_LINGER_PER_SECOND, BOOST_LINGER_MAX_BONUS)
-end
-
-local function scheduleBoostEnd(duration)
-	boost.generation += 1
-	local myGeneration = boost.generation
-
-	task.delay(duration, function()
-		if myGeneration == boost.generation and boost.active and not state.active then
-			beginBoostFade()
-		end
-	end)
-end
-
-local function ensureBoost(humanoid, character, holdTime, comboBonus)
-	if boost.active and boost.humanoid ~= humanoid then
-		finishBoost()
-	end
-
-	local wasActive = boost.active
-	if not wasActive then
-		if os.clock() < boost.cooldownEndsAt then
-			return false
-		end
-
-		boost.active = true
-		boost.humanoid = humanoid
-		boost.originalWalkSpeed = humanoid.WalkSpeed
-		boost.startTime = os.clock()
-		boost.doubleJumpUsed = false
-		boost.fadeStartFill = nil
-		boost.fadeStartOutline = nil
-
-		local camera = workspace.CurrentCamera
-		boost.originalFov = camera and camera.FieldOfView or nil
-		boost.expectedFov = boost.originalFov
-
-		local highlight = Instance.new("Highlight")
-		highlight.Name = "VapeBoostHighlight"
-		highlight.Adornee = character
-		highlight.FillColor = Color3.fromRGB(0, 210, 255)
-		highlight.OutlineColor = Color3.fromRGB(150, 245, 255)
-		highlight.FillTransparency = HIGHLIGHT_FILL_TRANSPARENCY
-		highlight.OutlineTransparency = HIGHLIGHT_OUTLINE_TRANSPARENCY
-		highlight.DepthMode = Enum.HighlightDepthMode.Occluded
-		highlight.Parent = character
-		boost.highlight = highlight
-
-		-- Jump boost while the boost runs.
-		if humanoid.UseJumpPower then
-			boost.originalJumpPower = humanoid.JumpPower
-			boost.boostedJumpPower = humanoid.JumpPower * JUMP_BOOST_MULTIPLIER
-			boost.expectedJumpPower = boost.boostedJumpPower
-			humanoid.JumpPower = boost.boostedJumpPower
-		else
-			boost.originalJumpHeight = humanoid.JumpHeight
-			boost.boostedJumpHeight = humanoid.JumpHeight * JUMP_BOOST_MULTIPLIER
-			boost.expectedJumpHeight = boost.boostedJumpHeight
-			humanoid.JumpHeight = boost.boostedJumpHeight
-		end
-
-		createBoostExtras(character)
-	end
-
-	-- Scale the speed with the pull time: a short tap is small, a full pull is max.
-	local pull = math.clamp(holdTime / BOOST_FULL_PULL_TIME, 0, 1)
-	local multiplier = BOOST_MIN_MULTIPLIER + (BOOST_MAX_MULTIPLIER - BOOST_MIN_MULTIPLIER) * pull
-	if comboBonus then
-		multiplier *= COMBO_BOOST_MULTIPLIER
-	end
-	boost.boostedWalkSpeed = boost.originalWalkSpeed * multiplier
-
-	-- Cancel any pending fade or linger timer and use the full boost again.
-	if boost.connection then
-		boost.connection:Disconnect()
-		boost.connection = nil
-	end
-	if boost.liveConnection then
-		boost.liveConnection:Disconnect()
-		boost.liveConnection = nil
-	end
-	boost.generation += 1
-	boost.fading = false
-	boost.fadeStartTime = nil
-	boost.startTime = os.clock()
-
-	if boost.highlight then
-		boost.highlight.FillTransparency = HIGHLIGHT_FILL_TRANSPARENCY
-		boost.highlight.OutlineTransparency = HIGHLIGHT_OUTLINE_TRANSPARENCY
-	end
-	if boost.trail then
-		boost.trail.Transparency = TRAIL_TRANSPARENCY
-	end
-	if boost.aura then
-		boost.aura.Enabled = true
-		boost.aura.Rate = AURA_RATE
-		boost.aura.Transparency = makeAuraTransparency(0)
-	end
-	if boost.slowFallForce and boost.slowFallBaseY then
-		boost.slowFallForce.Force = Vector3.new(0, boost.slowFallBaseY, 0)
-	end
-
-	if boost.originalJumpPower and boost.boostedJumpPower then
-		boost.expectedJumpPower = boost.boostedJumpPower
-		humanoid.JumpPower = boost.boostedJumpPower
-	end
-	if boost.originalJumpHeight and boost.boostedJumpHeight then
-		boost.expectedJumpHeight = boost.boostedJumpHeight
-		humanoid.JumpHeight = boost.boostedJumpHeight
-	end
-
-	boost.expectedWalkSpeed = boost.boostedWalkSpeed
-	humanoid.WalkSpeed = boost.boostedWalkSpeed
-
-	boost.liveConnection = RunService.RenderStepped:Connect(function()
-		if not boost.active or boost.fading then
-			return
-		end
-
-		local currentHumanoid = boost.humanoid
-		if not currentHumanoid or not currentHumanoid.Parent or currentHumanoid.Health <= 0 then
-			finishBoost()
-			return
-		end
-
-		local now = os.clock()
-
-		-- Pulse the highlight while the boost is strong.
-		local highlight = boost.highlight
-		if highlight then
-			local wave = 0.5 + 0.5 * math.sin(now * HIGHLIGHT_PULSE_SPEED)
-			highlight.FillTransparency = 0.88 - 0.12 * wave
-			highlight.OutlineTransparency = 0.30 - 0.20 * wave
-		end
-
-		-- FOV kick: jump up at the start, then ease back to the normal view.
-		local camera = workspace.CurrentCamera
-		if camera and boost.originalFov then
-			local t = math.clamp((now - boost.startTime) / FOV_RECOVER_TIME, 0, 1)
-			local eased = 1 - (1 - t) * (1 - t)
-			local fov = boost.originalFov + FOV_KICK * (1 - eased)
-			boost.expectedFov = fov
-			camera.FieldOfView = fov
-		end
-
-		-- Fade the cyan screen tint in.
-		local tint = boost.tint
-		if tint then
-			local t = math.clamp((now - boost.startTime) / TINT_FADE_IN_TIME, 0, 1)
-			tint.Brightness = TINT_BRIGHTNESS * t
-			tint.Saturation = TINT_SATURATION * t
-			tint.TintColor = makeTintColor(t)
-		end
-
-		-- Allow one extra jump again after you land.
-		if boost.doubleJumpUsed and currentHumanoid.FloorMaterial ~= Enum.Material.Air then
-			boost.doubleJumpUsed = false
-		end
-	end)
-
-	return true
 end
 
 local function findRightGrip(character, handle)
@@ -1585,7 +1368,6 @@ local function findRightGrip(character, handle)
 end
 
 local stopVape
-
 local returnAnim = nil -- { connection, weld, originalC0 }
 
 local function cancelReturnAnimation()
@@ -1673,22 +1455,6 @@ local function updateVapePosition()
 	else
 		weld.C0 = targetC0
 	end
-
-	-- Holding too long causes damage, a cough, and releases the vape.
-	if state.holdStartTime then
-		local elapsed = os.clock() - state.holdStartTime
-		if elapsed >= HOLD_DAMAGE_LIMIT then
-			humanoid:TakeDamage(HOLD_DAMAGE)
-			playSound(head, SOUNDS.cough, 0.9, 1)
-
-			if humanoid.Health <= 0 then
-				stopVape(true)
-			else
-				stopVape(false)
-			end
-			return
-		end
-	end
 end
 
 stopVape = function(skipEffects)
@@ -1716,36 +1482,11 @@ stopVape = function(skipEffects)
 
 	local head = state.head
 	local humanoid = state.humanoid
-	local character = state.character
 	local alive = humanoid and humanoid.Parent and humanoid.Health > 0
 
-	local comboBonus = false
 	if not skipEffects and alive and head and head.Parent then
-		-- Exhale a vape trick and sound only after you let go.
-		local trick = getTrick(holdTime)
-		local completed, step = registerTrick(trick)
-		comboBonus = completed
-
-		startExhale(head, holdTime, trick)
+		startExhale(head, holdTime)
 		playSound(head, SOUNDS.exhale, 0.55, 0.9)
-
-		if comboBonus then
-			showComboText("COMBO COMPLETE!  SPEED BOOST", COMBO_COLOR, COMBO_MESSAGE_TIME + 0.6)
-			playSound(head, SOUNDS.inhale, 0.6, 1.5)
-			playComboBurst(character)
-		elseif step > 0 then
-			showComboText(string.format("COMBO %d/3: %s", step, TRICK_NAMES[trick]), TRICK_COLORS[trick], COMBO_MESSAGE_TIME)
-		else
-			showComboText(TRICK_NAMES[trick], TRICK_COLORS[trick], 1.5)
-		end
-	end
-
-	if not skipEffects and alive and humanoid and character then
-		-- The speed boost starts only after you let go.
-		if ensureBoost(humanoid, character, holdTime, comboBonus) then
-			local extraTime = comboBonus and COMBO_DURATION_BONUS or 0
-			scheduleBoostEnd(getBoostDuration(holdTime) + extraTime)
-		end
 	end
 
 	state.tool = nil
@@ -1759,13 +1500,19 @@ stopVape = function(skipEffects)
 	state.pullStartTime = nil
 end
 
+-- True when the mouse points at the vape screen, so screen taps do not vape.
+local function isPointerOnScreen(tool)
+	local mouse = player:GetMouse()
+	local target = mouse and mouse.Target
+	return target ~= nil and target.Name == "ScreenBezel" and target:IsDescendantOf(tool)
+end
+
 local function startVape(tool)
 	if state.active then
 		return
 	end
 
-	-- The pull has the same cooldown as the boost effects.
-	if os.clock() < boost.cooldownEndsAt then
+	if isPointerOnScreen(tool) then
 		return
 	end
 
@@ -1787,7 +1534,6 @@ local function startVape(tool)
 	end
 
 	stopExhale()
-	beginBoostFade()
 
 	state.active = true
 	state.tool = tool
@@ -1840,13 +1586,11 @@ local function setupCharacter(character)
 	setupGeneration += 1
 	local myGeneration = setupGeneration
 
-	resetCombo()
 	stopExhale()
-	stopEquipMusic()
 	stopVape(true)
 	cancelReturnAnimation()
-	finishBoost()
 	clearToolConnections()
+	resetApp()
 
 	if currentTool then
 		currentTool:Destroy()
@@ -1880,13 +1624,18 @@ local function setupCharacter(character)
 	table.insert(
 		toolConnections,
 		tool.Equipped:Connect(function()
-			startEquipMusic(tool)
+			app.tool = tool
+			app.equipped = true
+			if app.musicOn then
+				startMusicSound()
+			end
 		end)
 	)
 	table.insert(
 		toolConnections,
 		tool.Unequipped:Connect(function()
-			stopEquipMusic()
+			app.equipped = false
+			stopMusicSound()
 			stopVape(false)
 		end)
 	)
@@ -1897,19 +1646,11 @@ local characterRemovingConnection = nil
 
 local function cleanupAll()
 	setupGeneration += 1
-	resetCombo()
 	stopExhale()
-	stopEquipMusic()
 	stopVape(true)
 	cancelReturnAnimation()
-	finishBoost()
 	clearToolConnections()
-
-	if combo.gui then
-		combo.gui:Destroy()
-		combo.gui = nil
-		combo.label = nil
-	end
+	resetApp()
 
 	if currentTool then
 		currentTool:Destroy()
@@ -1924,11 +1665,6 @@ local function cleanupAll()
 	if characterRemovingConnection then
 		characterRemovingConnection:Disconnect()
 		characterRemovingConnection = nil
-	end
-
-	if inputConnection then
-		inputConnection:Disconnect()
-		inputConnection = nil
 	end
 
 	destroyCreatedVapes()
@@ -1951,12 +1687,11 @@ characterAddedConnection = player.CharacterAdded:Connect(function(character)
 end)
 
 characterRemovingConnection = player.CharacterRemoving:Connect(function()
-	resetCombo()
 	stopExhale()
-	stopEquipMusic()
 	stopVape(true)
 	cancelReturnAnimation()
-	finishBoost()
+	app.equipped = false
+	stopMusicSound()
 end)
 
 if player.Character then
