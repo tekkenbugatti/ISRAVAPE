@@ -84,13 +84,21 @@ local function makePart(tool, handle, name, size, offset, color, material, optio
 	return part
 end
 
-local function makeSurfaceGui(part, face, canvasSize)
+local function makeSurfaceGui(part, face, canvasSize, interactive)
 	local gui = Instance.new("SurfaceGui")
 	gui.Face = face
 	gui.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
 	gui.CanvasSize = canvasSize
 	gui.LightInfluence = 0
-	gui.Parent = part
+	if interactive then
+		-- Buttons on a SurfaceGui receive clicks only when the gui is in
+		-- PlayerGui and Adornee points to the part.
+		gui.Adornee = part
+		gui.Active = true
+		gui.Parent = player:WaitForChild("PlayerGui")
+	else
+		gui.Parent = part
+	end
 	return gui
 end
 
@@ -251,6 +259,7 @@ local app = {
 	equipped = false,
 	tool = nil,
 	screens = {},
+	screenGuis = {},
 	ttt = { cells = { 0, 0, 0, 0, 0, 0, 0, 0, 0 }, result = "" },
 	snake = {
 		generation = 0,
@@ -621,6 +630,21 @@ local function startMusicSound()
 	app.musicSound = sound
 end
 
+local function setScreensEnabled(enabled)
+	for _, gui in ipairs(app.screenGuis) do
+		if gui.Parent then
+			gui.Enabled = enabled
+		end
+	end
+end
+
+local function destroyScreenGuis()
+	for _, gui in ipairs(app.screenGuis) do
+		gui:Destroy()
+	end
+	table.clear(app.screenGuis)
+end
+
 local function resetApp()
 	app.page = "home"
 	app.equipped = false
@@ -635,7 +659,9 @@ local function resetApp()
 end
 
 local function addScreen(part, face)
-	local gui = makeSurfaceGui(part, face, Vector2.new(300, 460))
+	local gui = makeSurfaceGui(part, face, Vector2.new(300, 460), true)
+	gui.Enabled = false
+	table.insert(app.screenGuis, gui)
 
 	local screen = addRect(gui, 21, 23, 258, 414, Color3.fromRGB(7, 22, 68), 0, UDim.new(0, 14))
 	local glow = Instance.new("UIGradient")
@@ -1591,6 +1617,7 @@ local function setupCharacter(character)
 	cancelReturnAnimation()
 	clearToolConnections()
 	resetApp()
+	destroyScreenGuis()
 
 	if currentTool then
 		currentTool:Destroy()
@@ -1626,6 +1653,7 @@ local function setupCharacter(character)
 		tool.Equipped:Connect(function()
 			app.tool = tool
 			app.equipped = true
+			setScreensEnabled(true)
 			if app.musicOn then
 				startMusicSound()
 			end
@@ -1635,6 +1663,7 @@ local function setupCharacter(character)
 		toolConnections,
 		tool.Unequipped:Connect(function()
 			app.equipped = false
+			setScreensEnabled(false)
 			stopMusicSound()
 			stopVape(false)
 		end)
@@ -1651,6 +1680,7 @@ local function cleanupAll()
 	cancelReturnAnimation()
 	clearToolConnections()
 	resetApp()
+	destroyScreenGuis()
 
 	if currentTool then
 		currentTool:Destroy()
